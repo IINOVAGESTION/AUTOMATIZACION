@@ -3,11 +3,11 @@
       {% set bs_pagina = 'fila' %}{% set bs_subtitulo = 'Fila de viajes' %}
       {% include '_barra_superior.html' %}
   Parámetros (definidos con {% set %} justo antes del include):
-      bs_pagina    -> formulario | fila | progreso | reimprimir | manifiestos_radicados | anular | anular_cumplido | tercero
+      bs_pagina    -> formulario | fila | progreso | reimprimir | manifiestos_lote | anular | anular_cumplido | tercero
       bs_subtitulo -> texto bajo el nombre (opcional; por defecto, el de la empresa)
   Si se cambia un botón o un menú, se cambia aquí y queda igual en todas las pantallas.
 #}
-{% set bs_es_herramienta = bs_pagina in ('reimprimir', 'manifiestos_radicados', 'tercero', 'anular', 'anular_cumplido') %}
+{% set bs_es_herramienta = bs_pagina in ('reimprimir', 'manifiestos_lote', 'tercero', 'anular', 'anular_cumplido') %}
 <style>
   .bs-barra {
     box-sizing: border-box; background: #1a1918; color: #e6e6e6; padding: 0.7rem 2rem;
@@ -90,9 +90,9 @@
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ff6a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6M6 18H4a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v7H7z"/></svg>
           <span class="bs-item-texto"><span class="bs-item-titulo">Reimprimir</span><span class="bs-item-nota">Descargar de nuevo una remesa o manifiesto</span></span>
         </a>
-        <a class="bs-item" role="menuitem" href="{{ url_for('manifiestos_radicados_pagina') }}" {% if bs_pagina == 'manifiestos_radicados' %}aria-current="page"{% endif %}>
+        <a class="bs-item" role="menuitem" href="{{ url_for('manifiestos_lote_pagina') }}" {% if bs_pagina == 'manifiestos_lote' %}aria-current="page"{% endif %}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ff6a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-          <span class="bs-item-texto"><span class="bs-item-titulo">Manifiestos por radicado</span><span class="bs-item-nota">Pegar varios radicados y bajar sus manifiestos</span></span>
+          <span class="bs-item-texto"><span class="bs-item-titulo">Manifiestos por consecutivo</span><span class="bs-item-nota">Pegar varios consecutivos y bajar sus PDF (con la placa)</span></span>
         </a>
         <a class="bs-item" role="menuitem" href="{{ url_for('crear_tercero_pagina') }}" {% if bs_pagina == 'tercero' %}aria-current="page"{% endif %}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ff6a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M8.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6"/></svg>

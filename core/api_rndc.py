@@ -1595,23 +1595,27 @@ def reimprimir_documento_api(usuario, password, tipo_documento, radicado, nombre
     return archivo
 
 
-def reimprimir_manifiestos_por_radicado_api(usuario, password, radicados, log=None,
-                                              al_empezar=None, al_terminar=None):
-    """Baja SOLO el PDF del manifiesto de cada radicado de la lista (el
-    radicado es el número que da el RNDC al crear el manifiesto). Usa UN
-    solo navegador invisible y UN solo ingreso al RNDC para toda la lista.
-    Cada radicado se intenta una vez; si uno falla, sigue con los demás.
-    Si el sitio del RNDC deja de responder, se detiene (los demás quedan
-    como "no se intentó") para no esperar por cada uno.
-    'al_empezar(radicado)' y 'al_terminar(resultado)' son avisos opcionales
-    de avance. Devuelve una lista de {"radicado", "ok", "archivo"|"error"}."""
+def reimprimir_manifiestos_por_consecutivo_api(usuario, password, nit_empresa, consecutivos, log=None,
+                                                 al_empezar=None, al_terminar=None):
+    """Baja SOLO el PDF del manifiesto de cada consecutivo de la lista (el
+    consecutivo de la empresa, ej. AF62681 o AF62681A). Cada archivo se
+    guarda con la placa en el nombre (ej. Manifiesto_AF62681_JYM305): la
+    placa se consulta en el RNDC por el Web Service justo antes de bajar
+    cada uno. Usa UN solo navegador invisible y UN solo ingreso al RNDC
+    para toda la lista. Cada consecutivo se intenta una vez; si uno falla,
+    sigue con los demás. Si el sitio del RNDC deja de responder, se
+    detiene (los demás quedan como "no se intentó") para no esperar por
+    cada uno.
+    'al_empezar(consecutivo)' y 'al_terminar(resultado)' son avisos
+    opcionales de avance. Devuelve una lista de
+    {"consecutivo", "ok", "archivo"|"error", "placa", "aviso"}."""
     log = log or (lambda m: None)
     al_empezar = al_empezar or (lambda r: None)
     al_terminar = al_terminar or (lambda r: None)
     resultados = []
 
-    def terminar(radicado, ok, **datos):
-        r = {"radicado": radicado, "ok": ok, **datos}
+    def terminar(consecutivo, ok, **datos):
+        r = {"consecutivo": consecutivo, "ok": ok, **datos}
         resultados.append(r)
         al_terminar(r)
 
@@ -1634,13 +1638,22 @@ def reimprimir_manifiestos_por_radicado_api(usuario, password, radicados, log=No
         driver.find_element(By.ID, "dnn_ctr390_FormLogIn_btIngresar").click()
         _time.sleep(2)
 
-        for i, radicado in enumerate(radicados):
-            al_empezar(radicado)
-            log(f"[{i + 1}/{len(radicados)}] Manifiesto del radicado {radicado}...")
+        for i, consecutivo in enumerate(consecutivos):
+            al_empezar(consecutivo)
+            log(f"[{i + 1}/{len(consecutivos)}] Manifiesto {consecutivo}...")
+            # La placa va en el nombre del archivo. Si la consulta no la
+            # encuentra, el manifiesto se baja igual (sin placa en el nombre).
+            placa = ""
+            try:
+                datos = consultar_manifiesto_api(usuario, password, nit_empresa, consecutivo, log)
+                placa = _limpiar_para_nombre(datos.get("placa"))
+            except Exception as e:
+                log(f"    (No se pudo consultar la placa: {e})")
+            nombre = f"Manifiesto_{_limpiar_para_nombre(consecutivo)}" + (f"_{placa}" if placa else "")
             try:
                 archivo = descargar_pdf_documento(
-                    driver, wait, URL_REIMPRIMIR_MANIFIESTO, radicado, f"Manifiesto_{radicado}",
-                    CARPETA_DESCARGAS, "dnn_ctr394_ReimprimirManifiesto_RADICADO",
+                    driver, wait, URL_REIMPRIMIR_MANIFIESTO, consecutivo, nombre,
+                    CARPETA_DESCARGAS, "dnn_ctr394_ReimprimirManifiesto_NUMMANIFIESTOCARGA",
                     "dnn_ctr394_ReimprimirManifiesto_btImprimir", log,
                     id_boton_consultar="dnn_ctr394_ReimprimirManifiesto_btConsultar",
                 )
@@ -1648,19 +1661,20 @@ def reimprimir_manifiestos_por_radicado_api(usuario, password, radicados, log=No
                 log(f"    ⚠️  {e}")
                 archivo = None
             if archivo:
-                terminar(radicado, True, archivo=_os.path.basename(archivo))
+                terminar(consecutivo, True, archivo=_os.path.basename(archivo), placa=placa,
+                         aviso="" if placa else "No se pudo averiguar la placa: el archivo quedó sin placa en el nombre.")
                 continue
-            terminar(radicado, False, error="No se pudo bajar el PDF de este radicado "
-                     "(revisa que el número esté bien escrito y que sea de un manifiesto de tu empresa).")
+            terminar(consecutivo, False, placa=placa, error="No se pudo bajar el PDF de este consecutivo "
+                     "(revisa que esté bien escrito y que sea de un manifiesto de tu empresa).")
             if not _rndc_responde():
                 log("⚠️  El sitio del RNDC no está respondiendo. Se detiene aquí; prueba de nuevo en unos minutos.")
-                for pendiente in radicados[i + 1:]:
+                for pendiente in consecutivos[i + 1:]:
                     terminar(pendiente, False, error="No se intentó: el RNDC no estaba respondiendo.")
                 break
     except Exception as e:
         log(f"⚠️  No se pudo continuar: {e}")
-        hechos = {r["radicado"] for r in resultados}
-        for pendiente in radicados:
+        hechos = {r["consecutivo"] for r in resultados}
+        for pendiente in consecutivos:
             if pendiente not in hechos:
                 terminar(pendiente, False, error=f"No se pudo entrar al RNDC: {e}")
     finally:

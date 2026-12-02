@@ -6,7 +6,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<title>RNDC Automático - Manifiestos por radicado</title>
+<title>RNDC Automático - Manifiestos por consecutivo</title>
 <style>
   * { box-sizing: border-box; }
   body {
@@ -52,15 +52,16 @@
 </style>
 </head>
 <body>
-{% set bs_pagina = 'manifiestos_radicados' %}{% set bs_subtitulo = 'Manifiestos por radicado' %}{% include '_barra_superior.html' %}
+{% set bs_pagina = 'manifiestos_lote' %}{% set bs_subtitulo = 'Manifiestos por consecutivo' %}{% include '_barra_superior.html' %}
 
   <div class="contenedor">
     <div class="tarjeta">
-      <h2>📥 Bajar varios manifiestos por su radicado</h2>
+      <h2>📥 Bajar varios manifiestos por su consecutivo</h2>
       <p style="font-size:0.85rem; opacity:0.75; margin-top:-0.5rem;">
-        Pega los números de radicado (uno por línea, o separados por espacios o comas) y la app baja
-        <b>solo el PDF del manifiesto</b> de cada uno. Máximo {{ MAX_RADICADOS }} por vez.
-        Los PDF quedan guardados en la carpeta de descargas con el nombre <i>Manifiesto_&lt;radicado&gt;</i>.
+        Pega los consecutivos de los manifiestos (uno por línea, o separados por espacios o comas) y la app baja
+        <b>solo el PDF del manifiesto</b> de cada uno. Máximo {{ MAX_CONSECUTIVOS }} por vez.
+        Los PDF quedan guardados en la carpeta de descargas con la placa en el nombre
+        (ej. <i>Manifiesto_AF62681_JYM305</i>).
       </p>
 
       {% if not rndc_vinculado %}
@@ -70,8 +71,8 @@
       <input type="text" id="password_rndc">
       {% endif %}
 
-      <label for="radicados">Radicados</label>
-      <textarea id="radicados" placeholder="169182830&#10;169182911&#10;169183004"></textarea>
+      <label for="consecutivos">Consecutivos de los manifiestos</label>
+      <textarea id="consecutivos" placeholder="AF62681&#10;AF62682&#10;AF62683A"></textarea>
 
       <button id="btn_iniciar" onclick="iniciar()">📥 Bajar manifiestos</button>
       <div id="mensaje"></div>
@@ -104,16 +105,16 @@ function pintar(d) {
     fallidos = [];
     d.items.forEach(function (it) {
         var fila = document.createElement('div');
-        var num = document.createElement('span'); num.className = 'num'; num.textContent = it.radicado;
+        var num = document.createElement('span'); num.className = 'num'; num.textContent = it.consecutivo;
         var det = document.createElement('span'); det.className = 'detalle';
         if (it.estado === 'ok') {
             fila.className = 'fila ok'; ok++; hechos++;
-            det.textContent = '✅ ' + it.archivo;
+            det.textContent = '✅ ' + it.archivo + (it.aviso ? '  ⚠️ ' + it.aviso : '');
             var b = document.createElement('button'); b.type = 'button'; b.className = 'secundario'; b.textContent = 'Ver';
             b.onclick = function () { verPdf(it.archivo); };
             fila.append(num, det, b);
         } else if (it.estado === 'error') {
-            fila.className = 'fila error'; mal++; hechos++; fallidos.push(it.radicado);
+            fila.className = 'fila error'; mal++; hechos++; fallidos.push(it.consecutivo);
             det.textContent = '❌ ' + it.error;
             fila.append(num, det);
         } else if (it.estado === 'bajando') {
@@ -138,7 +139,7 @@ function pintar(d) {
 async function vigilar() {
     if (!loteActual) return;
     try {
-        var resp = await fetch("{{ url_for('manifiestos_radicados_estado', lote_id='ID') }}".replace('ID', loteActual));
+        var resp = await fetch("{{ url_for('manifiestos_lote_estado', lote_id='ID') }}".replace('ID', loteActual));
         var d = await resp.json();
         if (!d.ok) {
             setMensaje('error', '❌ ' + d.error);
@@ -161,10 +162,10 @@ function setMensaje(clase, texto) {
 }
 
 async function iniciar() {
-    var texto = document.getElementById('radicados').value.trim();
-    if (!texto) { alert('Pega al menos un número de radicado.'); return; }
+    var texto = document.getElementById('consecutivos').value.trim();
+    if (!texto) { alert('Pega al menos un consecutivo.'); return; }
     var datos = new FormData();
-    datos.append('radicados', texto);
+    datos.append('consecutivos', texto);
     var u = document.getElementById('usuario_rndc'), p = document.getElementById('password_rndc');
     if (u) datos.append('usuario_rndc', u.value.trim());
     if (p) datos.append('password_rndc', p.value.trim());
@@ -174,7 +175,7 @@ async function iniciar() {
     setMensaje('cargando', '⏳ Empezando... (cada manifiesto puede tardar de 10 a 30 segundos)');
     document.getElementById('visor_pdf').style.display = 'none';
     try {
-        var resp = await fetch("{{ url_for('manifiestos_radicados_iniciar') }}", { method: 'POST', body: datos });
+        var resp = await fetch("{{ url_for('manifiestos_lote_iniciar') }}", { method: 'POST', body: datos });
         var r = await resp.json();
         if (!r.ok) {
             setMensaje('error', '❌ ' + r.error);
@@ -195,7 +196,7 @@ async function iniciar() {
 }
 
 function reintentarFallidos() {
-    document.getElementById('radicados').value = fallidos.join('\n');
+    document.getElementById('consecutivos').value = fallidos.join('\n');
     iniciar();
 }
 </script>
