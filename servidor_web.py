@@ -32,6 +32,7 @@ if getattr(sys, "frozen", False) and sys.stdout is None:
 
 from flask import Flask, request, session, redirect, url_for, render_template, jsonify
 import threading
+import uuid
 import subprocess
 import json
 import re
@@ -1335,6 +1336,107 @@ def reimprimir_route():
         return jsonify({"ok": False, "error": f"No se encontró un PDF para ese {por}.", "log": mensajes})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e), "log": mensajes})
+
+
+# ---------------------------------------------------------------------------
+# Descargar varios manifiestos a partir de sus radicados (Herramientas).
+# Corre en segundo plano (puede tardar varios minutos) y la página va
+# preguntando el avance.
+# ---------------------------------------------------------------------------
+MAX_RADICADOS_POR_LOTE = 100
+lotes_radicados = {}
+_candado_lotes = threading.Lock()
+
+
+@app.route("/manifiestos_radicados", methods=["GET"])
+def manifiestos_radicados_pagina():
+    if "usuario_app" not in session:
+        return redirect(url_for("login"))
+    return render_template(
+        "manifiestos_radicados.html",
+        rndc_vinculado=session.get("usuario_rndc_vinculado"),
+        actualizacion=revisar_actualizacion(),
+        VERSION_APP=VERSION_APP,
+        MAX_RADICADOS=MAX_RADICADOS_POR_LOTE,
+    )
+
+
+def _correr_lote_radicados(lote, usuario_rndc, password_rndc):
+    por_radicado = {it["radicado"]: it for it in lote["items"]}
+
+    def al_empezar(radicado):
+        por_radicado[radicado]["estado"] = "bajando"
+
+    def al_terminar(r):
+        it = por_radicado[r["radicado"]]
+        it["estado"] = "ok" if r["ok"] else "error"
+        it["archivo"] = r.get("archivo", "")
+        it["error"] = r.get("error", "")
+
+    try:
+        rndc_core.reimprimir_manifiestos_por_radicado_api(
+            usuario_rndc, password_rndc, [it["radicado"] for it in lote["items"]],
+            log=lote["log"].append, al_empezar=al_empezar, al_terminar=al_terminar,
+        )
+    except Exception as e:
+        lote["log"].append(f"❌ Error inesperado: {e}")
+    finally:
+        for it in lote["items"]:
+            if it["estado"] in ("pendiente", "bajando"):
+                it["estado"] = "error"
+                it["error"] = it["error"] or "No se pudo completar."
+        lote["terminado"] = True
+
+
+@app.route("/manifiestos_radicados/iniciar", methods=["POST"])
+def manifiestos_radicados_iniciar():
+    if "usuario_app" not in session:
+        return jsonify({"ok": False, "error": "No autenticado"}), 401
+    usuario_rndc = session.get("usuario_rndc_vinculado") or request.form.get("usuario_rndc", "").strip()
+    password_rndc = session.get("password_rndc_vinculado") or request.form.get("password_rndc", "").strip()
+    if not usuario_rndc or not password_rndc:
+        return jsonify({"ok": False, "error": "Faltan tu usuario y contraseña del RNDC."})
+    # Los radicados se pueden separar con saltos de línea, espacios, comas o punto y coma.
+    crudos = [t for t in re.split(r"[\s,;]+", request.form.get("radicados", "")) if t]
+    radicados, invalidos = [], []
+    for t in crudos:
+        if re.fullmatch(r"\d{4,15}", t):
+            if t not in radicados:
+                radicados.append(t)
+        elif t not in invalidos:
+            invalidos.append(t)
+    if invalidos:
+        return jsonify({"ok": False, "error": "Estos no parecen radicados (solo números): "
+                        + ", ".join(invalidos[:10]) + ("..." if len(invalidos) > 10 else "")})
+    if not radicados:
+        return jsonify({"ok": False, "error": "Pega al menos un número de radicado."})
+    if len(radicados) > MAX_RADICADOS_POR_LOTE:
+        return jsonify({"ok": False, "error": f"Máximo {MAX_RADICADOS_POR_LOTE} radicados por vez "
+                        f"(pegaste {len(radicados)}). Divide la lista en partes."})
+    with _candado_lotes:
+        if any(not l["terminado"] for l in lotes_radicados.values()):
+            return jsonify({"ok": False, "error": "Ya hay una descarga en curso. Espera a que termine."})
+        lote_id = uuid.uuid4().hex[:12]
+        lote = {
+            "id": lote_id, "terminado": False, "log": [],
+            "items": [{"radicado": r, "estado": "pendiente", "archivo": "", "error": ""} for r in radicados],
+        }
+        lotes_radicados[lote_id] = lote
+        for viejo in list(lotes_radicados)[:-10]:   # solo se recuerdan los últimos 10
+            lotes_radicados.pop(viejo, None)
+    threading.Thread(target=_correr_lote_radicados, args=(lote, usuario_rndc, password_rndc), daemon=True).start()
+    return jsonify({"ok": True, "id": lote_id, "total": len(radicados)})
+
+
+@app.route("/manifiestos_radicados/estado/<lote_id>", methods=["GET"])
+def manifiestos_radicados_estado(lote_id):
+    if "usuario_app" not in session:
+        return jsonify({"ok": False, "error": "No autenticado"}), 401
+    lote = lotes_radicados.get(lote_id)
+    if not lote:
+        return jsonify({"ok": False, "error": "No se encontró esa descarga (¿se reinició el programa?)."})
+    return jsonify({"ok": True, "terminado": lote["terminado"], "items": lote["items"],
+                    "carpeta": rndc_core.CARPETA_DESCARGAS})
 
 
 @app.route("/ver_pdf")

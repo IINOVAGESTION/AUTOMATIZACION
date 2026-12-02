@@ -1595,6 +1595,83 @@ def reimprimir_documento_api(usuario, password, tipo_documento, radicado, nombre
     return archivo
 
 
+def reimprimir_manifiestos_por_radicado_api(usuario, password, radicados, log=None,
+                                              al_empezar=None, al_terminar=None):
+    """Baja SOLO el PDF del manifiesto de cada radicado de la lista (el
+    radicado es el número que da el RNDC al crear el manifiesto). Usa UN
+    solo navegador invisible y UN solo ingreso al RNDC para toda la lista.
+    Cada radicado se intenta una vez; si uno falla, sigue con los demás.
+    Si el sitio del RNDC deja de responder, se detiene (los demás quedan
+    como "no se intentó") para no esperar por cada uno.
+    'al_empezar(radicado)' y 'al_terminar(resultado)' son avisos opcionales
+    de avance. Devuelve una lista de {"radicado", "ok", "archivo"|"error"}."""
+    log = log or (lambda m: None)
+    al_empezar = al_empezar or (lambda r: None)
+    al_terminar = al_terminar or (lambda r: None)
+    resultados = []
+
+    def terminar(radicado, ok, **datos):
+        r = {"radicado": radicado, "ok": ok, **datos}
+        resultados.append(r)
+        al_terminar(r)
+
+    driver = None
+    try:
+        log("Abriendo el navegador (invisible) para bajar los manifiestos...")
+        chrome_options = crear_opciones_chrome(carpeta_descargas=CARPETA_DESCARGAS, invisible=True, carga_rapida=True)
+        driver = crear_driver_con_limite(chrome_options, obtener_chromedriver_path())
+        driver.set_page_load_timeout(25)
+        from selenium.webdriver.support.ui import WebDriverWait
+        from selenium.webdriver.common.by import By
+        import time as _time
+        import os as _os
+
+        wait = WebDriverWait(driver, 20)
+        driver.get(URL_LOGIN)
+        _time.sleep(1)
+        wait.until(lambda d: d.find_element(By.ID, "dnn_ctr390_FormLogIn_edUsername")).send_keys(usuario)
+        driver.find_element(By.ID, "dnn_ctr390_FormLogIn_edPassword").send_keys(password)
+        driver.find_element(By.ID, "dnn_ctr390_FormLogIn_btIngresar").click()
+        _time.sleep(2)
+
+        for i, radicado in enumerate(radicados):
+            al_empezar(radicado)
+            log(f"[{i + 1}/{len(radicados)}] Manifiesto del radicado {radicado}...")
+            try:
+                archivo = descargar_pdf_documento(
+                    driver, wait, URL_REIMPRIMIR_MANIFIESTO, radicado, f"Manifiesto_{radicado}",
+                    CARPETA_DESCARGAS, "dnn_ctr394_ReimprimirManifiesto_RADICADO",
+                    "dnn_ctr394_ReimprimirManifiesto_btImprimir", log,
+                    id_boton_consultar="dnn_ctr394_ReimprimirManifiesto_btConsultar",
+                )
+            except Exception as e:
+                log(f"    ⚠️  {e}")
+                archivo = None
+            if archivo:
+                terminar(radicado, True, archivo=_os.path.basename(archivo))
+                continue
+            terminar(radicado, False, error="No se pudo bajar el PDF de este radicado "
+                     "(revisa que el número esté bien escrito y que sea de un manifiesto de tu empresa).")
+            if not _rndc_responde():
+                log("⚠️  El sitio del RNDC no está respondiendo. Se detiene aquí; prueba de nuevo en unos minutos.")
+                for pendiente in radicados[i + 1:]:
+                    terminar(pendiente, False, error="No se intentó: el RNDC no estaba respondiendo.")
+                break
+    except Exception as e:
+        log(f"⚠️  No se pudo continuar: {e}")
+        hechos = {r["radicado"] for r in resultados}
+        for pendiente in radicados:
+            if pendiente not in hechos:
+                terminar(pendiente, False, error=f"No se pudo entrar al RNDC: {e}")
+    finally:
+        if driver:
+            try:
+                driver.quit()
+            except Exception:
+                pass
+    return resultados
+
+
 def _limpiar_para_nombre(texto):
     """Deja solo letras, números, guion y guion bajo (para nombres de archivo)."""
     return "".join(c for c in str(texto or "") if c.isalnum() or c in "-_").upper()

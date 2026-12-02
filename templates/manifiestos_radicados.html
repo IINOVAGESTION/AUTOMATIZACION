@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<title>RNDC Automático - Manifiestos por radicado</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Inter', 'Segoe UI', Roboto, Arial, sans-serif;
+    background: #1c1b19; color: #c9d1d9; margin: 0; padding: 0;
+  }
+  .contenedor { max-width: 640px; margin: 2rem auto; padding: 0 1.5rem; }
+  .tarjeta {
+    background: #232220; border: 1px solid #333; border-radius: 12px; padding: 1.5rem;
+  }
+  .tarjeta h2 { margin-top: 0; font-size: 1.05rem; color: #e6e6e6; }
+  label { display: block; font-size: 0.85rem; color: #aaa; margin-bottom: 0.3rem; }
+  input[type=text], textarea {
+    width: 100%; padding: 0.6rem 0.7rem; border-radius: 7px; border: 1px solid #3a3a3a;
+    background: #171614; color: #e6e6e6; font-size: 0.95rem; margin-bottom: 1rem; color-scheme: dark;
+    font-family: inherit;
+  }
+  textarea { min-height: 150px; resize: vertical; font-family: Consolas, 'Courier New', monospace; }
+  button {
+    background: #ff6a00; color: #1c1b19; border: none; border-radius: 7px;
+    padding: 0.65rem 1.2rem; font-weight: 700; font-size: 0.9rem; cursor: pointer;
+    transition: background 0.15s;
+  }
+  button:hover { background: #ff8534; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.secundario { background: #2a2825; color: #e6e6e6; border: 1px solid #3a3a3a; }
+  button.secundario:hover { border-color: #ff6a00; background: #2a2825; }
+  #mensaje { margin-top: 1rem; font-size: 0.88rem; white-space: pre-line; }
+  #mensaje.ok { color: #3fb950; }
+  #mensaje.error { color: #f85149; }
+  #mensaje.cargando { color: #ff6a00; }
+  #avance { display: none; margin-top: 1rem; }
+  .fila { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.7rem; border: 1px solid #333;
+          border-radius: 8px; margin-bottom: 0.4rem; background: #232220; font-size: 0.88rem; }
+  .fila .num { font-family: Consolas, 'Courier New', monospace; color: #e6e6e6; min-width: 8.5rem; }
+  .fila .detalle { flex: 1; color: #aaa; overflow: hidden; text-overflow: ellipsis; }
+  .fila.ok .detalle { color: #3fb950; }
+  .fila.error .detalle { color: #f85149; white-space: normal; }
+  .fila button { padding: 0.3rem 0.7rem; font-size: 0.8rem; }
+  #resumen { margin: 1rem 0 0.6rem; font-size: 0.9rem; color: #e6e6e6; }
+  #visor_pdf { display: none; margin-top: 1.5rem; }
+  #visor_pdf iframe { width: 100%; height: 75vh; border: 1px solid #333; border-radius: 10px; background: #fff; }
+</style>
+</head>
+<body>
+{% set bs_pagina = 'manifiestos_radicados' %}{% set bs_subtitulo = 'Manifiestos por radicado' %}{% include '_barra_superior.html' %}
+
+  <div class="contenedor">
+    <div class="tarjeta">
+      <h2>📥 Bajar varios manifiestos por su radicado</h2>
+      <p style="font-size:0.85rem; opacity:0.75; margin-top:-0.5rem;">
+        Pega los números de radicado (uno por línea, o separados por espacios o comas) y la app baja
+        <b>solo el PDF del manifiesto</b> de cada uno. Máximo {{ MAX_RADICADOS }} por vez.
+        Los PDF quedan guardados en la carpeta de descargas con el nombre <i>Manifiesto_&lt;radicado&gt;</i>.
+      </p>
+
+      {% if not rndc_vinculado %}
+      <label>Usuario del RNDC</label>
+      <input type="text" id="usuario_rndc">
+      <label>Contraseña del RNDC</label>
+      <input type="text" id="password_rndc">
+      {% endif %}
+
+      <label for="radicados">Radicados</label>
+      <textarea id="radicados" placeholder="169182830&#10;169182911&#10;169183004"></textarea>
+
+      <button id="btn_iniciar" onclick="iniciar()">📥 Bajar manifiestos</button>
+      <div id="mensaje"></div>
+    </div>
+
+    <div id="avance">
+      <div id="resumen"></div>
+      <div id="filas"></div>
+      <button id="btn_reintentar" class="secundario" style="display:none; margin-top:0.5rem" onclick="reintentarFallidos()">🔁 Volver a pedir los que fallaron</button>
+    </div>
+    <div id="visor_pdf">
+      <iframe id="iframe_pdf"></iframe>
+    </div>
+  </div>
+
+<script>
+var loteActual = null;
+var fallidos = [];
+
+function verPdf(nombre) {
+    document.getElementById('iframe_pdf').src = "{{ url_for('ver_pdf') }}?archivo=" + encodeURIComponent(nombre);
+    document.getElementById('visor_pdf').style.display = 'block';
+    document.getElementById('visor_pdf').scrollIntoView({behavior: 'smooth'});
+}
+
+function pintar(d) {
+    var cont = document.getElementById('filas');
+    cont.innerHTML = '';
+    var ok = 0, mal = 0, hechos = 0;
+    fallidos = [];
+    d.items.forEach(function (it) {
+        var fila = document.createElement('div');
+        var num = document.createElement('span'); num.className = 'num'; num.textContent = it.radicado;
+        var det = document.createElement('span'); det.className = 'detalle';
+        if (it.estado === 'ok') {
+            fila.className = 'fila ok'; ok++; hechos++;
+            det.textContent = '✅ ' + it.archivo;
+            var b = document.createElement('button'); b.type = 'button'; b.className = 'secundario'; b.textContent = 'Ver';
+            b.onclick = function () { verPdf(it.archivo); };
+            fila.append(num, det, b);
+        } else if (it.estado === 'error') {
+            fila.className = 'fila error'; mal++; hechos++; fallidos.push(it.radicado);
+            det.textContent = '❌ ' + it.error;
+            fila.append(num, det);
+        } else if (it.estado === 'bajando') {
+            fila.className = 'fila';
+            det.textContent = '⏳ bajando...';
+            fila.append(num, det);
+        } else {
+            fila.className = 'fila';
+            det.textContent = 'en espera';
+            fila.append(num, det);
+        }
+        cont.appendChild(fila);
+    });
+    var resumen = document.getElementById('resumen');
+    resumen.textContent = d.terminado
+        ? ('Listo: ' + ok + ' descargado(s)' + (mal ? ', ' + mal + ' con problema' : '') + ' de ' + d.items.length + '.' +
+           (d.carpeta ? '  Carpeta: ' + d.carpeta : ''))
+        : ('Bajando... ' + hechos + ' de ' + d.items.length);
+    document.getElementById('btn_reintentar').style.display = (d.terminado && fallidos.length) ? '' : 'none';
+}
+
+async function vigilar() {
+    if (!loteActual) return;
+    try {
+        var resp = await fetch("{{ url_for('manifiestos_radicados_estado', lote_id='ID') }}".replace('ID', loteActual));
+        var d = await resp.json();
+        if (!d.ok) {
+            setMensaje('error', '❌ ' + d.error);
+            document.getElementById('btn_iniciar').disabled = false;
+            return;
+        }
+        pintar(d);
+        if (d.terminado) {
+            document.getElementById('btn_iniciar').disabled = false;
+            setMensaje('', '');
+            return;
+        }
+    } catch (e) { /* se vuelve a intentar */ }
+    setTimeout(vigilar, 2000);
+}
+
+function setMensaje(clase, texto) {
+    var m = document.getElementById('mensaje');
+    m.className = clase; m.textContent = texto;
+}
+
+async function iniciar() {
+    var texto = document.getElementById('radicados').value.trim();
+    if (!texto) { alert('Pega al menos un número de radicado.'); return; }
+    var datos = new FormData();
+    datos.append('radicados', texto);
+    var u = document.getElementById('usuario_rndc'), p = document.getElementById('password_rndc');
+    if (u) datos.append('usuario_rndc', u.value.trim());
+    if (p) datos.append('password_rndc', p.value.trim());
+
+    var boton = document.getElementById('btn_iniciar');
+    boton.disabled = true;
+    setMensaje('cargando', '⏳ Empezando... (cada manifiesto puede tardar de 10 a 30 segundos)');
+    document.getElementById('visor_pdf').style.display = 'none';
+    try {
+        var resp = await fetch("{{ url_for('manifiestos_radicados_iniciar') }}", { method: 'POST', body: datos });
+        var r = await resp.json();
+        if (!r.ok) {
+            setMensaje('error', '❌ ' + r.error);
+            boton.disabled = false;
+            return;
+        }
+        loteActual = r.id;
+        document.getElementById('avance').style.display = 'block';
+        document.getElementById('filas').innerHTML = '';
+        document.getElementById('btn_reintentar').style.display = 'none';
+        document.getElementById('resumen').textContent = 'Bajando... 0 de ' + r.total;
+        setMensaje('cargando', '⏳ Trabajando en segundo plano; puedes dejar esta página abierta.');
+        vigilar();
+    } catch (e) {
+        setMensaje('error', '⚠️ Error de conexión.');
+        boton.disabled = false;
+    }
+}
+
+function reintentarFallidos() {
+    document.getElementById('radicados').value = fallidos.join('\n');
+    iniciar();
+}
+</script>
+</body>
+</html>
