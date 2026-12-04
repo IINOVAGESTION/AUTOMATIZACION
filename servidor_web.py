@@ -1441,7 +1441,8 @@ def manifiestos_lote_estado(lote_id):
     if not lote:
         return jsonify({"ok": False, "error": "No se encontró esa descarga (¿se reinició el programa?)."})
     return jsonify({"ok": True, "terminado": lote["terminado"], "items": lote["items"],
-                    "carpeta": rndc_core.CARPETA_DESCARGAS})
+                    "carpeta": rndc_core.CARPETA_DESCARGAS, "log": lote["log"][-400:],
+                    "version": VERSION_APP})
 
 
 @app.route("/ver_pdf")
