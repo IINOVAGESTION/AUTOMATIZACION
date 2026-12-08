@@ -816,7 +816,11 @@ def ejecutar():
         "FechaPago": fecha_pago,
         "Invisible": f.get("Invisible") == "on",
         "ModoPractica": f.get("ModoPractica") == "on",
-        "UsarAPI": f.get("UsarAPI") == "on",
+        # "Solo manifiesto": la remesa ya existe; solo se crea el manifiesto
+        # (solo funciona por el Web Service, por eso fuerza UsarAPI).
+        "SoloManifiesto": f.get("SoloManifiesto") == "on",
+        "Remesas_Existentes": f.get("Remesas_Existentes", "").strip(),
+        "UsarAPI": f.get("UsarAPI") == "on" or f.get("SoloManifiesto") == "on",
         # Quién de la empresa hizo este viaje (con qué usuario inició
         # sesión en la app) — no es lo mismo que usuario_rndc, que es la
         # cuenta del RNDC en sí (varias personas pueden compartir la
@@ -915,7 +919,13 @@ def ejecutar():
         descripcion = f"Cola de {len(lista_viajes_cola)} viaje(s)"
     else:
         descripcion = f"Consecutivo {v.get('Consecutivo') or '?'} ({v.get('Origen', '?')} → {v.get('Destino', '?')})"
+        if v.get("SoloManifiesto"):
+            descripcion += " — solo manifiesto"
 
+    # "Solo manifiesto" nunca se recuerda para el siguiente viaje: cada viaje
+    # nuevo vuelve a crear remesa + manifiesto salvo que se marque a propósito.
+    ultimo_formulario.pop("SoloManifiesto", None)
+    ultimo_formulario.pop("Remesas_Existentes", None)
     id_trabajo, posicion = agregar_trabajo(v, usuario_rndc, password_rndc, descripcion)
     mensaje_inicial = (
         f"Agregado a la fila (posición {posicion})." if posicion > 1

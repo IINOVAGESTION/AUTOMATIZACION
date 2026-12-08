@@ -597,6 +597,14 @@
         <input type="checkbox" id="chk_practica" name="ModoPractica" {{ 'checked' if v.get('ModoPractica') else '' }} tabindex="31">
         <span>Modo de práctica <small>(no guarda nada real)</small></span>
       </label>
+      <label class="accion-check" for="chk_solo_manifiesto">
+        <input type="checkbox" id="chk_solo_manifiesto" name="SoloManifiesto" tabindex="33" onchange="alternarSoloManifiesto()">
+        <span title="La remesa ya existe: no se crea de nuevo, solo se crea el manifiesto que la cubre.">Solo manifiesto <small>(la remesa ya existe)</small></span>
+      </label>
+      <span id="campo_remesas_existentes" style="display:none; align-items:center; gap:0.5rem;">
+        <input type="text" name="Remesas_Existentes" id="input_remesas_existentes" placeholder="Remesa(s) — igual al consecutivo" tabindex="34"
+               title="Déjalo vacío si la remesa tiene el mismo consecutivo del manifiesto. Si es otro (o son varias), escríbelos separados por coma." style="width:15rem;">
+      </span>
       <button type="button" class="secundario boton-provisional" tabindex="-1" onclick="abrirManifiestoProvisional()" title="Para cuando el RNDC no responde: arma un PDF provisional con lo que ya escribiste (no envía nada al RNDC).">📄 Manifiesto provisional</button>
       <button type="submit" class="boton-ejecutar" tabindex="-1">Ejecutar viaje <span aria-hidden="true">▶</span></button>
     </div>
@@ -1622,6 +1630,15 @@ function construirTramosDesdeUI() {
 document.querySelector('.boton-ejecutar').addEventListener('click', function(e) {
     if (e.detail === 0) e.preventDefault();
 });
+
+// "Solo manifiesto": muestra el campo opcional con el consecutivo de la remesa existente.
+function alternarSoloManifiesto() {
+    var activo = document.getElementById('chk_solo_manifiesto').checked;
+    document.getElementById('campo_remesas_existentes').style.display = activo ? 'inline-flex' : 'none';
+    if (!activo) { document.getElementById('input_remesas_existentes').value = ''; }
+    // Con solo manifiesto el viaje va siempre por el Web Service.
+    if (activo) { document.getElementById('chk_usar_api').checked = true; }
+}
 
 function prepararCamposOcultos() {
     var tipoViaje = document.getElementById('tipo_viaje').value;

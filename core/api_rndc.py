@@ -14,6 +14,7 @@ app sigue funcionando normal, y solo la función de este módulo avisa
 claro que hace falta reconstruir el .exe, en vez de tumbar la app entera.
 """
 import os
+import re
 import json
 import time
 import xml.etree.ElementTree as ET
@@ -950,7 +951,7 @@ def consultar_nombre_tercero_api(usuario, password, nit_empresa, tipo_id, numero
         return None
 
 
-def verificar_antes_de_crear(v, tramos, usuario, password, nit_empresa, log):
+def verificar_antes_de_crear(v, tramos, usuario, password, nit_empresa, log, solo_manifiesto=False):
     """Consulta (solo lectura, no crea nada) si el remitente, destinatario,
     conductor, titular y placa(s) del viaje ya existen -- para avisar de
     una vez, ANTES de crear la Remesa, en vez de descubrirlo a medio
@@ -971,17 +972,21 @@ def verificar_antes_de_crear(v, tramos, usuario, password, nit_empresa, log):
         return not digitos or int(digitos) == 0
     if _vacio_o_cero(v.get("Flete")):
         avisos.append("Falta el valor del flete.")
-    for tramo in tramos:
+    # Si solo se va a crear el manifiesto, la remesa ya existe: no hace falta
+    # peso ni producto, y tampoco revisar remitente/destinatario.
+    for tramo in ([] if solo_manifiesto else tramos):
         if _vacio_o_cero(tramo.get("peso")):
             avisos.append(f"Falta el peso de la remesa {tramo['consecutivo']}.")
         if not str(tramo.get("producto") or "").strip():
             avisos.append(f"Falta el producto de la remesa {tramo['consecutivo']}.")
     if avisos:
         return avisos
-    log("    Verificando remitente, destinatario, conductor, titular y placa(s) antes de crear...")
+    log("    Verificando "
+        + ("" if solo_manifiesto else "remitente, destinatario, ")
+        + "conductor, titular y placa(s) antes de crear...")
 
     vistos = set()
-    for tramo in tramos:
+    for tramo in ([] if solo_manifiesto else tramos):
         for rol, tipoid, numid in (
             ("remitente", tramo["tipoid_remitente"], tramo["numid_remitente"]),
             ("destinatario", tramo["tipoid_destinatario"], tramo["numid_destinatario"]),
@@ -1088,7 +1093,8 @@ def ejecutar_viaje_api(v, usuario, password, log):
         # a diferencia del navegador, la llamada crea o no crea, sin punto
         # medio. Por eso aquí ni siquiera se llama a la API real: se avisa
         # y se devuelve un radicado de mentira, igual que hace Selenium.
-        log(f"🎓 MODO PRÁCTICA: aquí se habrían creado la remesa y el manifiesto "
+        log(f"🎓 MODO PRÁCTICA: aquí se habría creado "
+            f"{'solo el manifiesto' if v.get('SoloManifiesto') else 'la remesa y el manifiesto'} "
             f"{v['Consecutivo']}. No se creó nada real, no se descarga ningún PDF.")
         radicado_practica = f"PRACTICA-{int(time.time())}"
         return {
@@ -1126,7 +1132,7 @@ def ejecutar_viaje_api(v, usuario, password, log):
                 tramos.append({
                     "consecutivo": f"{v['Consecutivo']}{letras[i]}",
                     "origen": parada["Origen"], "destino": parada["Destino"],
-                    "producto": parada["Producto"], "peso": _limpiar_numero(parada["Peso"]),
+                    "producto": parada.get("Producto", ""), "peso": _limpiar_numero(parada.get("Peso", "")),
                     "tipoid_remitente": tipoid_remitente, "numid_remitente": numid_remitente,
                     "tipoid_destinatario": tipoid_destinatario, "numid_destinatario": numid_destinatario,
                 })
@@ -1139,7 +1145,21 @@ def ejecutar_viaje_api(v, usuario, password, log):
                 "tipoid_destinatario": tipoid_destinatario_defecto, "numid_destinatario": numid_destinatario_defecto,
             }]
 
-        avisos_previos = verificar_antes_de_crear(v, tramos, usuario, password, nit_empresa, log)
+        # "Solo manifiesto": la remesa ya existe (se hizo antes, o en otro lado) y
+        # aquí únicamente se crea el manifiesto que la cubre. Por defecto la remesa
+        # tiene el mismo consecutivo del manifiesto (o ese + letra en multiparada);
+        # si es otro, se escribe en "Remesas_Existentes".
+        solo_manifiesto = bool(v.get("SoloManifiesto"))
+        remesas_existentes = [x.upper() for x in re.split(r"[,;\s]+", v.get("Remesas_Existentes") or "") if x]
+        if solo_manifiesto and remesas_existentes and len(remesas_existentes) == len(tramos):
+            for tramo, consecutivo_existente in zip(tramos, remesas_existentes):
+                tramo["consecutivo"] = consecutivo_existente
+        if solo_manifiesto:
+            log("    ℹ️ SOLO MANIFIESTO: no se crea la remesa; se usa la que ya existe ("
+                + ", ".join(remesas_existentes or [t["consecutivo"] for t in tramos]) + ").")
+
+        avisos_previos = verificar_antes_de_crear(v, tramos, usuario, password, nit_empresa, log,
+                                                  solo_manifiesto=solo_manifiesto)
         if avisos_previos:
             for aviso in avisos_previos:
                 log(f"❌ {aviso}")
@@ -1148,7 +1168,7 @@ def ejecutar_viaje_api(v, usuario, password, log):
                 "eso se sigue viendo solo al crear el Manifiesto.)")
             return {"ok": False, "error": " / ".join(avisos_previos), "resumen": [], "archivos": []}
 
-        for tramo in tramos:
+        for tramo in ([] if solo_manifiesto else tramos):
             log(f"Creando remesa {tramo['consecutivo']} vía Web Service...")
             radicado_tramo = crear_remesa_api(
                 usuario, password, nit_empresa, tramo["consecutivo"],
@@ -1177,7 +1197,10 @@ def ejecutar_viaje_api(v, usuario, password, log):
         municipio_intermedio_contiene = (
             tramos[0]["destino"] if (v.get("IdaYRegreso") and len(tramos) >= 2) else None
         )
-        consecutivos_remesa = [t["consecutivo"] for t in tramos]
+        consecutivos_remesa = remesas_existentes if (solo_manifiesto and remesas_existentes) \
+            else [t["consecutivo"] for t in tramos]
+        for tramo in tramos:
+            tramo.setdefault("radicado", None)
 
         retencion_ica = calcular_retencion_ica(
             origen_manifiesto, destino_manifiesto, FIJOS_MANIFIESTO["RETENCIONICA"]
@@ -1448,7 +1471,7 @@ def ejecutar_viaje_api(v, usuario, password, log):
 
     return {
         "ok": True, "error": None, "resumen": resumen, "archivos": archivos,
-        "radicado_remesa": tramos[0]["radicado"],
+        "radicado_remesa": tramos[0].get("radicado"),
         "radicado_manifiesto": radicado_manifiesto,
         "ajustes": ajustes,
         "nombre_conductor_real": nombre_conductor_real,
@@ -1870,7 +1893,8 @@ def _descargar_pdfs_del_viaje_una_vez(usuario, password, v, tramos, radicado_man
         _time.sleep(2)
 
         multiples_tramos = len(tramos) > 1
-        for i, tramo in enumerate(tramos):
+        # En "solo manifiesto" no se creó ninguna remesa: se baja solo el manifiesto.
+        for i, tramo in enumerate([] if v.get("SoloManifiesto") else tramos):
             sufijo = f"_{letras[i]}" if multiples_tramos else ""
             nombre_remesa = f"remesa{v['Placa']}{sufijo}"
             archivo_remesa = descargar_pdf_documento(
