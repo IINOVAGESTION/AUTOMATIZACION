@@ -149,6 +149,8 @@
   .accion-check { display: flex; align-items: center; gap: 0.6rem; margin: 0; cursor: pointer; font-size: 0.9rem; font-weight: 500; color: #ddd8cd; }
   .accion-check input { width: 1.2rem; height: 1.2rem; accent-color: #ff6a00; cursor: pointer; margin: 0; }
   .accion-check small { display: inline; color: #918c80; font-weight: 400; margin: 0; font-size: 0.82rem; }
+  .boton-provisional { margin: 0 0 0 auto; padding: 0.7rem 1.2rem; font-size: 0.9rem; }
+  .boton-provisional + .boton-ejecutar { margin-left: 0; }
   .boton-ejecutar { margin: 0 0 0 auto; padding: 0.8rem 2.2rem; font-size: 1rem; font-weight: 700; }
   .check-multiparada {
     display: flex; align-items: center; gap: 0.5rem; font-weight: 600; font-size: 0.9rem;
@@ -595,6 +597,7 @@
         <input type="checkbox" id="chk_practica" name="ModoPractica" {{ 'checked' if v.get('ModoPractica') else '' }} tabindex="31">
         <span>Modo de práctica <small>(no guarda nada real)</small></span>
       </label>
+      <button type="button" class="secundario boton-provisional" tabindex="-1" onclick="abrirManifiestoProvisional()" title="Para cuando el RNDC no responde: arma un PDF provisional con lo que ya escribiste (no envía nada al RNDC).">📄 Manifiesto provisional</button>
       <button type="submit" class="boton-ejecutar" tabindex="-1">Ejecutar viaje <span aria-hidden="true">▶</span></button>
     </div>
   </form>
@@ -1620,7 +1623,7 @@ document.querySelector('.boton-ejecutar').addEventListener('click', function(e) 
     if (e.detail === 0) e.preventDefault();
 });
 
-document.getElementById('formulario').addEventListener('submit', function(e) {
+function prepararCamposOcultos() {
     var tipoViaje = document.getElementById('tipo_viaje').value;
     if (tipoViaje === 'Multiparada' || tipoViaje === 'IdaYRegreso') {
         var tramos = construirTramosDesdeUI();
@@ -1653,7 +1656,26 @@ document.getElementById('formulario').addEventListener('submit', function(e) {
         });
     });
     document.getElementById('ColaJSON').value = JSON.stringify(cola);
+}
+
+document.getElementById('formulario').addEventListener('submit', function(e) {
+    prepararCamposOcultos();
 });
+
+// Botón "Manifiesto provisional": lleva lo que ya se escribió a la pantalla
+// del provisional (sirve cuando el RNDC no responde). No envía nada al RNDC.
+function abrirManifiestoProvisional() {
+    prepararCamposOcultos();
+    var datos = new FormData(document.getElementById('formulario'));
+    datos.delete('password_rndc');
+    fetch("{{ url_for('manifiesto_provisional_precargar') }}", { method: 'POST', body: datos })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            if (d.ok) { window.location.href = "{{ url_for('manifiesto_provisional_pagina') }}"; }
+            else { alert(d.mensaje || 'No se pudo preparar el manifiesto provisional.'); }
+        })
+        .catch(function () { alert('No se pudo preparar el manifiesto provisional (sin conexión con la app).'); });
+}
 </script>
 </body>
 </html>

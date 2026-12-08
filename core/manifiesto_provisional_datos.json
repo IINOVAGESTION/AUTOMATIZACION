@@ -1,0 +1,32 @@
+{
+ "empresa": {
+  "nombre": "STARLIGHT CARGO S.A.S",
+  "nit": "9020412810",
+  "direccion": "DIAGONAL 21 NRO 51 54",
+  "telefono": "3143592809",
+  "ciudad": "CARTAGENA BOLIVAR"
+ },
+ "terceros": {
+  "1091661364": {
+   "nombre": "ELIECER QUINTERO ACOSTA",
+   "direccion": "",
+   "telefono": "",
+   "ciudad": "",
+   "licencia": ""
+  }
+ },
+ "vehiculos": {
+  "XWB624": {
+   "marca": "CHEVROLET",
+   "configuracion": "",
+   "peso_vacio": "2000",
+   "peso_vacio_remolque": "",
+   "soat_cia": "LA PREVISORA S.A.",
+   "soat_poliza": "",
+   "soat_venc": ""
+  }
+ },
+ "nits": {
+  "9020412810": "STARLIGHT CARGO S.A.S"
+ }
+}

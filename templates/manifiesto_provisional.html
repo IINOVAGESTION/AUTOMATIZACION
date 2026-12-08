@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<title>RNDC Automático - Manifiesto provisional</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: 'Inter', 'Segoe UI', Roboto, Arial, sans-serif; background: #1c1b19; color: #c9d1d9; margin: 0; padding: 0; }
+  .contenedor { max-width: 980px; margin: 1.5rem auto 3rem; padding: 0 1.5rem; }
+  .aviso { background: rgba(255,106,0,0.12); border: 1px solid #ff6a00; border-radius: 10px; padding: 0.8rem 1rem;
+           font-size: 0.85rem; color: #ffb27a; margin-bottom: 1rem; line-height: 1.45; }
+  .tarjeta { background: #232220; border: 1px solid #333; border-radius: 12px; padding: 1.2rem 1.4rem; margin-bottom: 1rem; }
+  .tarjeta h2 { margin: 0 0 0.8rem; font-size: 0.98rem; color: #ff6a00; }
+  .rejilla { display: grid; gap: 0.7rem 0.9rem; grid-template-columns: repeat(12, 1fr); }
+  .c2 { grid-column: span 2; } .c3 { grid-column: span 3; } .c4 { grid-column: span 4; }
+  .c5 { grid-column: span 5; } .c6 { grid-column: span 6; } .c8 { grid-column: span 8; } .c12 { grid-column: span 12; }
+  label { display: block; font-size: 0.78rem; color: #aaa; margin-bottom: 0.25rem; }
+  input[type=text], input[type=date], input[type=number], textarea, select {
+    width: 100%; padding: 0.5rem 0.6rem; border-radius: 7px; border: 1px solid #3a3a3a; background: #171614;
+    color: #e6e6e6; font-size: 0.9rem; color-scheme: dark; font-family: inherit;
+  }
+  textarea { min-height: 70px; resize: vertical; }
+  input:focus, textarea:focus, select:focus { outline: none; border-color: #ff6a00; }
+  button { background: #ff6a00; color: #1c1b19; border: none; border-radius: 7px; padding: 0.65rem 1.2rem;
+           font-weight: 700; font-size: 0.9rem; cursor: pointer; font-family: inherit; }
+  button:hover { background: #ff8534; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.secundario { background: #2a2825; color: #e6e6e6; border: 1px solid #3a3a3a; }
+  button.secundario:hover { border-color: #ff6a00; }
+  button.chico { padding: 0.3rem 0.7rem; font-size: 0.8rem; }
+  details > summary { cursor: pointer; font-size: 0.85rem; color: #ff6a00; margin-bottom: 0.6rem; }
+  .remesa { border: 1px solid #333; border-radius: 10px; padding: 0.8rem; margin-bottom: 0.7rem; background: #1f1e1c; }
+  .remesa .cab { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; font-size: 0.82rem; color: #ff6a00; }
+  .totales { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; margin-top: 0.8rem; }
+  .totales div { background: #171614; border: 1px solid #333; border-radius: 8px; padding: 0.5rem 0.7rem; font-size: 0.78rem; color: #aaa; }
+  .totales b { display: block; color: #e6e6e6; font-size: 0.95rem; margin-top: 2px; }
+  #mensaje { margin-top: 0.8rem; font-size: 0.88rem; white-space: pre-line; }
+  #mensaje.ok { color: #3fb950; } #mensaje.error { color: #f85149; } #mensaje.cargando { color: #ff6a00; }
+  .navegador { display: none; align-items: center; gap: 0.7rem; margin-bottom: 1rem; font-size: 0.9rem; }
+  #visor_pdf { display: none; margin-top: 1.2rem; }
+  #visor_pdf iframe { width: 100%; height: 78vh; border: 1px solid #333; border-radius: 10px; background: #fff; }
+  .generados { margin-top: 0.8rem; display: flex; flex-direction: column; gap: 0.4rem; }
+  .generados .fila { display: flex; align-items: center; gap: 0.6rem; font-size: 0.85rem; padding: 0.4rem 0.7rem;
+                     border: 1px solid #333; border-radius: 8px; background: #232220; }
+  @media (max-width: 800px) { .rejilla { grid-template-columns: repeat(6, 1fr); } .c2,.c3,.c4,.c5 { grid-column: span 3; } .c6,.c8,.c12 { grid-column: span 6; } .totales { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+{% set bs_pagina = 'provisional' %}{% set bs_subtitulo = 'Manifiesto provisional' %}{% include '_barra_superior.html' %}
+
+<div class="contenedor">
+  <div class="aviso">
+    <b>Para cuando el RNDC no responde.</b> Esta pantalla arma un PDF con el mismo formato del manifiesto, usando solo los datos de abajo
+    (no se conecta al RNDC). Sale marcado como <b>PROVISIONAL</b> y <b>sin número de autorización ni código QR</b>, porque eso solo lo da el RNDC.
+    Cuando el servicio vuelva, hay que registrar el manifiesto de verdad. Lo que dejes escrito (marca, SOAT, direcciones...) se recuerda para la próxima vez que uses la misma placa o cédula.
+  </div>
+
+  <div class="navegador" id="navegador">
+    <button type="button" class="secundario chico" onclick="moverA(-1)">◀</button>
+    <span id="nav_texto"></span>
+    <button type="button" class="secundario chico" onclick="moverA(1)">▶</button>
+  </div>
+
+  <div class="tarjeta">
+    <h2>Datos del manifiesto</h2>
+    <div class="rejilla">
+      <div class="c3"><label>Consecutivo *</label><input type="text" id="consecutivo"></div>
+      <div class="c3"><label>Fecha de expedición</label><input type="date" id="fecha_expedicion"></div>
+      <div class="c3"><label>Tipo de manifiesto</label><input type="text" id="tipo_manifiesto"></div>
+      <div class="c3"><label>Vía a utilizar (opcional)</label><input type="text" id="via"></div>
+      <div class="c4"><label>Origen del viaje</label><input type="text" id="origen_viaje"></div>
+      <div class="c4"><label>Municipio intermedio (si aplica)</label><input type="text" id="municipio_intermedio"></div>
+      <div class="c4"><label>Destino del viaje</label><input type="text" id="destino_viaje"></div>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <h2>Vehículo</h2>
+    <div class="rejilla">
+      <div class="c2"><label>Placa *</label><input type="text" id="placa" onblur="autocompletarPlaca()"></div>
+      <div class="c3"><label>Marca</label><input type="text" id="marca"></div>
+      <div class="c2"><label>Placa semirremolque</label><input type="text" id="placa_remolque"></div>
+      <div class="c2"><label>Configuración</label><input type="text" id="configuracion"></div>
+      <div class="c3"><label>Peso vacío / remolque</label>
+        <div style="display:flex; gap:6px"><input type="text" id="peso_vacio" placeholder="2000"><input type="text" id="peso_vacio_remolque" placeholder="0"></div></div>
+      <div class="c5"><label>Compañía de seguros SOAT</label><input type="text" id="soat_cia"></div>
+      <div class="c4"><label>No. póliza SOAT</label><input type="text" id="soat_poliza"></div>
+      <div class="c3"><label>Vencimiento SOAT</label><input type="text" id="soat_venc" placeholder="AAAA/MM/DD"></div>
+    </div>
+  </div>
+
+  <div class="tarjeta">
+    <h2>Titular y conductor</h2>
+    <div class="rejilla">
+      <div class="c3"><label>Titular: cédula / NIT</label><input type="text" id="titular_doc" onblur="autocompletarTercero('titular')"></div>
+      <div class="c5"><label>Titular: nombre</label><input type="text" id="titular_nombre"></div>
+      <div class="c4"><label>Titular: dirección</label><input type="text" id="titular_direccion"></div>
+      <div class="c3"><label>Titular: teléfono</label><input type="text" id="titular_telefono"></div>
+      <div class="c4"><label>Titular: ciudad</label><input type="text" id="titular_ciudad"></div>
+      <div class="c5"></div>
+
+      <div class="c3"><label>Conductor: cédula</label><input type="text" id="conductor_doc" onblur="autocompletarTercero('conductor')"></div>
+      <div class="c5"><label>Conductor: nombre</label><input type="text" id="conductor_nombre"></div>
+      <div class="c4"><label>Conductor: dirección</label><input type="text" id="conductor_direccion"></div>
+      <div class="c3"><label>Conductor: teléfono</label><input type="text" id="conductor_telefono"></div>
+      <div class="c3"><label>Conductor: No. de licencia</label><input type="text" id="conductor_licencia"></div>
+      <div class="c4"><label>Conductor: ciudad</label><input type="text" id="conductor_ciudad"></div>
+    </div>
+    <details style="margin-top:0.8rem">
+      <summary>Segundo conductor (opcional)</summary>
+      <div class="rejilla">
+        <div class="c3"><label>Cédula</label><input type="text" id="conductor2_doc" onblur="autocompletarTercero('conductor2')"></div>
+        <div class="c5"><label>Nombre</label><input type="text" id="conductor2_nombre"></div>
+        <div class="c4"><label>Dirección</label><input type="text" id="conductor2_direccion"></div>
+        <div class="c3"><label>Teléfono</label><input type="text" id="conductor2_telefono"></div>
+        <div class="c3"><label>No. de licencia</label><input type="text" id="conductor2_licencia"></div>
+        <div class="c4"><label>Ciudad</label><input type="text" id="conductor2_ciudad"></div>
+      </div>
+    </details>
+  </div>
+
+  <div class="tarjeta">
+    <h2>Mercancía (una casilla por remesa)</h2>
+    <div id="remesas"></div>
+    <button type="button" class="secundario chico" onclick="agregarRemesa()">+ Agregar otra remesa</button>
+  </div>
+
+  <div class="tarjeta">
+    <h2>Valores y pago</h2>
+    <div class="rejilla">
+      <div class="c3"><label>Valor total del viaje (flete) *</label><input type="text" id="flete" oninput="pintarTotales()"></div>
+      <div class="c3"><label>Anticipo</label><input type="text" id="anticipo" oninput="pintarTotales()"></div>
+      <div class="c2"><label>Ret. en la fuente ($)</label><input type="number" id="retencion_fuente" oninput="pintarTotales()"></div>
+      <div class="c2"><label>ICA (por mil)</label><input type="number" id="ica_por_mil" step="0.1" oninput="pintarTotales()"></div>
+      <div class="c2"><label>FOPAT (0,1%)</label>
+        <select id="con_fopat" onchange="pintarTotales()"><option value="0">No aplica</option><option value="1">Sí aplica</option></select></div>
+      <div class="c4"><label>Lugar de pago</label><input type="text" id="lugar_pago"></div>
+      <div class="c3"><label>Fecha de pago</label><input type="date" id="fecha_pago"></div>
+      <div class="c2"><label>Cargue pagado por</label><input type="text" id="cargue_pagado_por"></div>
+      <div class="c3"><label>Descargue pagado por</label><input type="text" id="descargue_pagado_por"></div>
+      <div class="c12"><label>Observaciones</label><textarea id="observaciones"></textarea></div>
+    </div>
+    <div class="totales" id="totales"></div>
+  </div>
+
+  <div class="tarjeta">
+    <details>
+      <summary>Datos de la empresa (salen en el encabezado)</summary>
+      <div class="rejilla">
+        <div class="c5"><label>Nombre</label><input type="text" id="empresa_nombre"></div>
+        <div class="c3"><label>NIT</label><input type="text" id="empresa_nit"></div>
+        <div class="c4"><label>Teléfono</label><input type="text" id="empresa_telefono"></div>
+        <div class="c6"><label>Dirección</label><input type="text" id="empresa_direccion"></div>
+        <div class="c6"><label>Ciudad</label><input type="text" id="empresa_ciudad"></div>
+      </div>
+    </details>
+  </div>
+
+  <div style="display:flex; gap:0.7rem; flex-wrap:wrap; align-items:center">
+    <button type="button" id="btn_generar" onclick="generar(false)">📄 Generar PDF provisional</button>
+    <button type="button" id="btn_todos" class="secundario" style="display:none" onclick="generar(true)">📄 Generar los PDF de todos</button>
+  </div>
+  <div id="mensaje"></div>
+  <div class="generados" id="generados"></div>
+  <div id="visor_pdf"><iframe id="iframe_pdf"></iframe></div>
+</div>
+
+<script>
+var manifiestos = {{ manifiestos | tojson }};
+var idx = 0;
+var RUTA_BUSCAR = "{{ url_for('manifiesto_provisional_buscar') }}";
+var RUTA_GENERAR = "{{ url_for('manifiesto_provisional_generar') }}";
+var RUTA_VER = "{{ url_for('ver_pdf') }}";
+
+var CAMPOS = ['consecutivo','tipo_manifiesto','via','origen_viaje','municipio_intermedio','destino_viaje',
+  'placa','marca','placa_remolque','configuracion','peso_vacio','peso_vacio_remolque','soat_cia','soat_poliza','soat_venc',
+  'flete','anticipo','lugar_pago','cargue_pagado_por','descargue_pagado_por','observaciones'];
+var PERSONAS = {
+  titular: ['doc','nombre','direccion','telefono','ciudad'],
+  conductor: ['doc','nombre','direccion','telefono','licencia','ciudad'],
+  conductor2: ['doc','nombre','direccion','telefono','licencia','ciudad']
+};
+var EMPRESA = ['nombre','nit','telefono','direccion','ciudad'];
+
+function $(id) { return document.getElementById(id); }
+function aFechaHtml(t) { return (t || '').replace(/\//g, '-'); }
+function aFechaBarra(t) { return (t || '').replace(/-/g, '/'); }
+function soloDigitos(t) { return (t || '').replace(/\D/g, ''); }
+function aNumero(t) { var d = soloDigitos((t || '').toString().replace(/[.,]\d{1,2}$/, '')); return d ? parseInt(d, 10) : 0; }
+function pesos(n) { return '$ ' + Math.round(n).toLocaleString('es-CO'); }
+
+function pintarRemesas(lista) {
+    var cont = $('remesas'); cont.innerHTML = '';
+    lista.forEach(function (r, i) {
+        var div = document.createElement('div'); div.className = 'remesa';
+        div.innerHTML =
+          '<div class="cab"><span>Remesa ' + (i + 1) + '</span>' +
+          (lista.length > 1 ? '<button type="button" class="secundario chico" onclick="quitarRemesa(' + i + ')">Quitar</button>' : '') + '</div>' +
+          '<div class="rejilla">' +
+          '<div class="c3"><label>Nro. remesa</label><input type="text" data-k="nro"></div>' +
+          '<div class="c3"><label>Cantidad (kg)</label><input type="text" data-k="cantidad"></div>' +
+          '<div class="c3"><label>Producto</label><input type="text" data-k="producto_nombre"></div>' +
+          '<div class="c3"><label>Código producto</label><input type="text" data-k="producto_codigo" placeholder="009800"></div>' +
+          '<div class="c3"><label>Remitente: NIT / cédula</label><input type="text" data-k="remitente_doc" data-nit="remitente_nombre"></div>' +
+          '<div class="c5"><label>Remitente: nombre</label><input type="text" data-k="remitente_nombre"></div>' +
+          '<div class="c4"><label>Lugar de cargue (sede)</label><input type="text" data-k="origen"></div>' +
+          '<div class="c3"><label>Destinatario: NIT / cédula</label><input type="text" data-k="destinatario_doc" data-nit="destinatario_nombre"></div>' +
+          '<div class="c5"><label>Destinatario: nombre</label><input type="text" data-k="destinatario_nombre"></div>' +
+          '<div class="c4"><label>Lugar de descargue (sede)</label><input type="text" data-k="destino"></div>' +
+          '</div>';
+        cont.appendChild(div);
+        div.querySelectorAll('input').forEach(function (inp) {
+            inp.value = r[inp.dataset.k] || '';
+            if (inp.dataset.nit) {
+                inp.addEventListener('blur', function () { autocompletarNit(inp, div); });
+            }
+        });
+    });
+}
+
+function leerRemesas() {
+    var res = [];
+    document.querySelectorAll('#remesas .remesa').forEach(function (div) {
+        var r = {};
+        div.querySelectorAll('input').forEach(function (inp) { r[inp.dataset.k] = inp.value.trim(); });
+        res.push(r);
+    });
+    return res;
+}
+
+function agregarRemesa() {
+    var rs = leerRemesas();
+    var ult = rs[rs.length - 1] || {};
+    rs.push({remitente_doc: ult.remitente_doc || '', remitente_nombre: ult.remitente_nombre || '',
+             destinatario_doc: ult.destinatario_doc || '', destinatario_nombre: ult.destinatario_nombre || ''});
+    pintarRemesas(rs);
+}
+function quitarRemesa(i) { var rs = leerRemesas(); rs.splice(i, 1); pintarRemesas(rs); }
+
+function leerFormulario() {
+    var m = {};
+    CAMPOS.forEach(function (k) { m[k] = $(k).value.trim(); });
+    m.fecha_expedicion = aFechaBarra($('fecha_expedicion').value);
+    m.fecha_pago = aFechaBarra($('fecha_pago').value);
+    m.retencion_fuente = parseInt($('retencion_fuente').value || '0', 10) || 0;
+    m.ica_por_mil = parseFloat($('ica_por_mil').value || '0') || 0;
+    m.con_fopat = $('con_fopat').value === '1';
+    Object.keys(PERSONAS).forEach(function (p) {
+        m[p] = {};
+        PERSONAS[p].forEach(function (k) { m[p][k] = $(p + '_' + k).value.trim(); });
+    });
+    m.empresa = {};
+    EMPRESA.forEach(function (k) { m.empresa[k] = $('empresa_' + k).value.trim(); });
+    m.remesas = leerRemesas();
+    return m;
+}
+
+function pintarFormulario(m) {
+    CAMPOS.forEach(function (k) { $(k).value = m[k] || ''; });
+    $('fecha_expedicion').value = aFechaHtml(m.fecha_expedicion);
+    $('fecha_pago').value = aFechaHtml(m.fecha_pago);
+    $('retencion_fuente').value = (m.retencion_fuente === undefined ? 1 : m.retencion_fuente);
+    $('ica_por_mil').value = (m.ica_por_mil === undefined ? 9 : m.ica_por_mil);
+    $('con_fopat').value = m.con_fopat ? '1' : '0';
+    Object.keys(PERSONAS).forEach(function (p) {
+        PERSONAS[p].forEach(function (k) { $(p + '_' + k).value = (m[p] || {})[k] || ''; });
+    });
+    EMPRESA.forEach(function (k) { $('empresa_' + k).value = (m.empresa || {})[k] || ''; });
+    pintarRemesas(m.remesas && m.remesas.length ? m.remesas : [{}]);
+    pintarTotales();
+}
+
+function pintarTotales() {
+    var flete = aNumero($('flete').value), ant = aNumero($('anticipo').value);
+    var rf = parseInt($('retencion_fuente').value || '0', 10) || 0;
+    var ica = Math.round(flete * (parseFloat($('ica_por_mil').value || '0') || 0) / 1000);
+    var fopat = $('con_fopat').value === '1' ? Math.round(flete * 0.001) : 0;
+    var neto = flete - rf - ica - fopat;
+    $('totales').innerHTML =
+      '<div>Retención ICA<b>' + pesos(ica) + '</b></div><div>Retención FOPAT<b>' + pesos(fopat) + '</b></div>' +
+      '<div>Valor neto a pagar<b>' + pesos(neto) + '</b></div><div>Saldo a pagar<b>' + pesos(neto - ant) + '</b></div>';
+}
+
+function moverA(delta) {
+    manifiestos[idx] = leerFormulario();
+    idx = (idx + delta + manifiestos.length) % manifiestos.length;
+    pintarFormulario(manifiestos[idx]);
+    pintarNavegador();
+}
+function pintarNavegador() {
+    var varios = manifiestos.length > 1;
+    $('navegador').style.display = varios ? 'flex' : 'none';
+    $('btn_todos').style.display = varios ? '' : 'none';
+    if (varios) {
+        $('nav_texto').textContent = 'Manifiesto ' + (idx + 1) + ' de ' + manifiestos.length +
+            ' (' + (manifiestos[idx].consecutivo || 'sin consecutivo') + ')';
+    }
+}
+
+// ---- Autocompletar con lo que la app ya sabe (solo casillas vacías) ----
+function rellenarVacio(id, valor) { var el = $(id); if (el && valor && !el.value.trim()) { el.value = valor; } }
+function buscar(params) { return fetch(RUTA_BUSCAR + '?' + params).then(function (r) { return r.json(); }).catch(function () { return {}; }); }
+function autocompletarPlaca() {
+    var placa = $('placa').value.trim(); if (!placa) return;
+    buscar('placa=' + encodeURIComponent(placa)).then(function (d) {
+        var v = d.vehiculo || {};
+        ['marca','configuracion','peso_vacio','peso_vacio_remolque','soat_cia','soat_poliza','soat_venc'].forEach(function (k) { rellenarVacio(k, v[k]); });
+    });
+}
+function autocompletarTercero(p) {
+    var doc = $(p + '_doc').value.trim(); if (!doc) return;
+    buscar('cedula=' + encodeURIComponent(doc)).then(function (d) {
+        var t = d.tercero || {};
+        PERSONAS[p].forEach(function (k) { if (k !== 'doc') rellenarVacio(p + '_' + k, t[k]); });
+    });
+}
+function autocompletarNit(inp, div) {
+    var nit = inp.value.trim(); if (!nit) return;
+    buscar('nit=' + encodeURIComponent(nit)).then(function (d) {
+        var destino = div.querySelector('[data-k="' + inp.dataset.nit + '"]');
+        if (destino && !destino.value.trim() && d.nit_nombre) { destino.value = d.nit_nombre; }
+    });
+}
+
+// ---- Generar ----
+function verPdf(nombre) {
+    $('iframe_pdf').src = RUTA_VER + '?archivo=' + encodeURIComponent(nombre);
+    $('visor_pdf').style.display = 'block';
+    $('visor_pdf').scrollIntoView({behavior: 'smooth'});
+}
+
+async function generarUno(m) {
+    var r = await fetch(RUTA_GENERAR, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(m) });
+    return await r.json();
+}
+
+async function generar(todos) {
+    manifiestos[idx] = leerFormulario();
+    var lista = todos ? manifiestos : [manifiestos[idx]];
+    var msg = $('mensaje'); var gen = $('generados');
+    msg.className = 'cargando'; msg.textContent = 'Generando...'; gen.innerHTML = '';
+    $('btn_generar').disabled = true; $('btn_todos').disabled = true;
+    var ok = 0, mal = 0, ultimo = null, carpeta = '';
+    for (var i = 0; i < lista.length; i++) {
+        try {
+            var d = await generarUno(lista[i]);
+            var fila = document.createElement('div'); fila.className = 'fila';
+            if (d.ok) {
+                ok++; ultimo = d.archivo; carpeta = d.carpeta || carpeta;
+                var t = document.createElement('span'); t.style.flex = '1'; t.textContent = '✅ ' + d.archivo;
+                var b = document.createElement('button'); b.type = 'button'; b.className = 'secundario chico'; b.textContent = 'Ver';
+                (function (a) { b.onclick = function () { verPdf(a); }; })(d.archivo);
+                fila.append(t, b);
+            } else {
+                mal++; fila.textContent = '❌ ' + (d.mensaje || 'No se pudo generar.'); fila.style.color = '#f85149';
+            }
+            gen.appendChild(fila);
+        } catch (e) {
+            mal++;
+            var f2 = document.createElement('div'); f2.className = 'fila'; f2.style.color = '#f85149';
+            f2.textContent = '❌ Error de conexión con la app: ' + e.message; gen.appendChild(f2);
+        }
+    }
+    $('btn_generar').disabled = false; $('btn_todos').disabled = false;
+    msg.className = mal ? 'error' : 'ok';
+    msg.textContent = (ok ? ('Listo: ' + ok + ' PDF provisional(es) guardado(s) en la carpeta de descargas.') : '') +
+                      (mal ? ((ok ? '\n' : '') + mal + ' con problema (ver abajo).') : '');
+    if (ultimo) { verPdf(ultimo); }
+}
+
+pintarFormulario(manifiestos[0]);
+pintarNavegador();
+</script>
+</body>
+</html>

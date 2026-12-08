@@ -1465,6 +1465,243 @@ def ver_pdf():
     return send_file(ruta, mimetype="application/pdf")
 
 
+# =========================================================================
+# MANIFIESTO PROVISIONAL (cuando el RNDC no responde y no se puede bajar el
+# original). Arma un PDF con el mismo formato, solo con los datos escritos;
+# NO se conecta al RNDC. Ver core/manifiesto_provisional.py.
+# =========================================================================
+from core import manifiesto_provisional as mprov
+
+precarga_provisional = {"manifiestos": []}   # lo que dejó el botón del formulario (se usa una sola vez)
+
+
+def _fecha_html_a_barra(valor):
+    """'AAAA-MM-DD' (campo calendario) -> 'AAAA/MM/DD' (como sale en el manifiesto)."""
+    return (valor or "").strip().replace("-", "/")
+
+
+def _leer_json_si_existe(ruta, defecto):
+    try:
+        with open(ruta, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return defecto
+
+
+def _nombre_conocido_de_tercero(doc):
+    """Nombre que la app ya conoce de esa cédula (lista de conductores
+    de la empresa, o lo que se escribió en un provisional anterior)."""
+    doc = mprov._solo_digitos(doc)
+    if not doc:
+        return {}
+    memoria = mprov.leer_memoria()
+    datos = dict(memoria["terceros"].get(doc, {}))
+    if not datos.get("nombre"):
+        nombre = _leer_json_si_existe(rndc_core.ARCHIVO_CONDUCTORES, {}).get(doc)
+        if nombre:
+            datos["nombre"] = nombre
+    return datos
+
+
+def _completar_con_memoria(d):
+    """Rellena (solo lo que esté vacío) con lo que la app ya sabe."""
+    memoria = mprov.leer_memoria()
+    empresa = memoria["empresa"]
+    d["empresa"] = {**empresa, **(d.get("empresa") or {})}
+    for clave in ("titular", "conductor", "conductor2"):
+        t = d.setdefault(clave, {})
+        for k, val in _nombre_conocido_de_tercero(t.get("doc")).items():
+            if val and not (t.get(k) or "").strip():
+                t[k] = val
+    placa = mprov._solo_alfanum(d.get("placa"))
+    for k, val in memoria["vehiculos"].get(placa, {}).items():
+        if val and not (d.get(k) or "").strip():
+            d[k] = val
+    for r in d.get("remesas", []):
+        for lado in ("remitente", "destinatario"):
+            nit = mprov._solo_digitos(r.get(lado + "_doc"))
+            if nit and not (r.get(lado + "_nombre") or "").strip():
+                if nit == mprov._solo_digitos(d["empresa"].get("nit")):
+                    r[lado + "_nombre"] = d["empresa"].get("nombre", "")
+                elif memoria["nits"].get(nit):
+                    r[lado + "_nombre"] = memoria["nits"][nit]
+    return d
+
+
+def _manifiesto_provisional_en_blanco():
+    emp = mprov.leer_memoria()["empresa"]
+    hoy = datetime.now()
+    d = {
+        "consecutivo": "", "fecha_expedicion": hoy.strftime("%Y/%m/%d"), "tipo_manifiesto": "General",
+        "origen_viaje": "", "municipio_intermedio": "", "destino_viaje": "", "via": "",
+        "titular": {}, "conductor": {}, "conductor2": {}, "placa": "", "placa_remolque": "",
+        "remesas": [{"nro": "", "cantidad": "", "producto_nombre": "",
+                     "remitente_doc": emp["nit"], "destinatario_doc": emp["nit"], "origen": "", "destino": ""}],
+        "flete": "", "anticipo": "", "retencion_fuente": 1, "ica_por_mil": 9, "con_fopat": False,
+        "lugar_pago": "", "fecha_pago": (hoy + timedelta(days=5)).strftime("%Y/%m/%d"),
+        "cargue_pagado_por": "REMITENTE", "descargue_pagado_por": "DESTINATARIO",
+        "observaciones": OBSERVACIONES_POR_DEFECTO, "empresa": emp,
+    }
+    return d
+
+
+def _manifiestos_provisionales_desde_formulario(f):
+    """Convierte los datos del formulario principal (los mismos nombres de
+    campo que usa /ejecutar) en uno o varios manifiestos provisionales."""
+    tipo_viaje = f.get("TipoViaje", "Normal")
+    emp = mprov.leer_memoria()["empresa"]
+    nit_emp = emp["nit"]
+
+    def limpio(clave):
+        return (f.get(clave) or "").strip()
+
+    def base(consecutivo, fecha_html):
+        d = _manifiesto_provisional_en_blanco()
+        fecha = _fecha_html_a_barra(fecha_html) or datetime.now().strftime("%Y/%m/%d")
+        d["consecutivo"] = consecutivo
+        d["fecha_expedicion"] = fecha
+        try:
+            f_exp = datetime.strptime(fecha, "%Y/%m/%d")
+            d["fecha_pago"] = _fecha_html_a_barra(limpio("FechaPagoFecha")) or (f_exp + timedelta(days=5)).strftime("%Y/%m/%d")
+        except Exception:
+            pass
+        d["tipo_manifiesto"] = {"Municipal": "Municipal", "Multiparada": "Multiparada",
+                                "IdaYRegreso": "Ida y Regreso"}.get(tipo_viaje, "General")
+        d["titular"] = {"doc": limpio("Cedula_Titular")}
+        d["conductor"] = {"doc": limpio("Cedula_Conductor")}
+        if limpio("Cedula_Conductor2"):
+            d["conductor2"] = {"doc": limpio("Cedula_Conductor2")}
+        d["placa"] = limpio("Placa").upper()
+        d["placa_remolque"] = limpio("Placa_Remolque").upper()
+        d["con_fopat"] = bool(d["placa_remolque"])
+        d["observaciones"] = limpio("Observaciones") or OBSERVACIONES_POR_DEFECTO
+        return d
+
+    def remesa(nro, origen, destino, producto, peso, nit_rem, nit_des):
+        return {
+            "nro": nro, "cantidad": mprov.formato_pesos(mprov.a_numero(peso)) if peso else "",
+            "producto_nombre": producto, "origen": origen, "destino": destino,
+            "remitente_doc": mprov._solo_digitos(nit_rem) or nit_emp,
+            "destinatario_doc": mprov._solo_digitos(nit_des) or nit_emp,
+        }
+
+    def cerrar(d, origen, destino, flete, anticipo):
+        d["origen_viaje"], d["destino_viaje"], d["lugar_pago"] = origen, destino, destino
+        d["flete"], d["anticipo"] = flete, anticipo
+        d["ica_por_mil"] = int(rndc_core.calcular_retencion_ica(origen, destino, "9"))
+        return _completar_con_memoria(d)
+
+    resultado = []
+    if tipo_viaje == "Cola":
+        try:
+            cola = json.loads(f.get("ColaJSON", "[]"))
+        except Exception:
+            cola = []
+        for it in cola:
+            d = base((it.get("consecutivo") or "").strip(), it.get("fecha") or limpio("FechaExpedicionFecha"))
+            if (it.get("observaciones") or "").strip():
+                d["observaciones"] = it["observaciones"].strip()
+            d["remesas"] = [remesa(d["consecutivo"], (it.get("origen") or "").strip(), (it.get("destino") or "").strip(),
+                                   (it.get("producto") or "").strip(), (it.get("peso") or "").strip(),
+                                   it.get("nit_rem"), it.get("nit_des"))]
+            resultado.append(cerrar(d, d["remesas"][0]["origen"], d["remesas"][0]["destino"],
+                                    (it.get("flete") or "").strip(), (it.get("anticipo") or "").strip()))
+        return resultado
+
+    d = base(limpio("Consecutivo"), limpio("FechaExpedicionFecha"))
+    if tipo_viaje in ("Multiparada", "IdaYRegreso"):
+        try:
+            paradas = json.loads(f.get("ParadasJSON", "[]"))
+        except Exception:
+            paradas = []
+        letras = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        d["remesas"] = [
+            remesa(f"{d['consecutivo']}{letras[i % 26]}", p.get("Origen", ""), p.get("Destino", ""),
+                   p.get("Producto", ""), p.get("Peso", ""),
+                   p.get("NIT_Remitente") or limpio("NIT_Remitente_Cliente"),
+                   p.get("NIT_Destinatario") or limpio("NIT_Destinatario_Cliente"))
+            for i, p in enumerate(paradas)
+        ] or d["remesas"]
+        origen = paradas[0].get("Origen", "") if paradas else limpio("Origen")
+        destino = paradas[-1].get("Destino", "") if paradas else limpio("Destino")
+        if tipo_viaje == "IdaYRegreso" and len(paradas) >= 2:
+            d["municipio_intermedio"] = paradas[0].get("Destino", "")
+    else:
+        origen, destino = limpio("Origen"), limpio("Destino")
+        d["remesas"] = [remesa(d["consecutivo"], origen, destino, limpio("Producto"), limpio("Peso"),
+                               limpio("NIT_Remitente_Cliente"), limpio("NIT_Destinatario_Cliente"))]
+    resultado.append(cerrar(d, origen, destino, limpio("Flete"), limpio("Anticipo")))
+    return resultado
+
+
+@app.route("/manifiesto_provisional", methods=["GET"])
+def manifiesto_provisional_pagina():
+    if "usuario_app" not in session:
+        return redirect(url_for("login"))
+    manifiestos = precarga_provisional["manifiestos"] or [_manifiesto_provisional_en_blanco()]
+    precarga_provisional["manifiestos"] = []     # se usa una sola vez
+    return render_template("manifiesto_provisional.html", manifiestos=manifiestos)
+
+
+@app.route("/manifiesto_provisional/precargar", methods=["POST"])
+def manifiesto_provisional_precargar():
+    """Lo llama el botón 'Manifiesto provisional' del formulario: deja los
+    datos que ya se escribieron para que la pantalla del provisional salga llena."""
+    if "usuario_app" not in session:
+        return jsonify({"ok": False, "mensaje": "Sesión no válida."}), 403
+    try:
+        precarga_provisional["manifiestos"] = _manifiestos_provisionales_desde_formulario(request.form)
+        return jsonify({"ok": True})
+    except Exception as e:
+        precarga_provisional["manifiestos"] = []
+        return jsonify({"ok": False, "mensaje": f"No se pudo preparar el manifiesto: {e}"})
+
+
+@app.route("/manifiesto_provisional/buscar", methods=["GET"])
+def manifiesto_provisional_buscar():
+    """Datos que la app ya conoce de una cédula, una placa o un NIT (para
+    autocompletar mientras se escribe)."""
+    if "usuario_app" not in session:
+        return jsonify({"ok": False}), 403
+    memoria = mprov.leer_memoria()
+    cedula = request.args.get("cedula", "")
+    placa = mprov._solo_alfanum(request.args.get("placa", ""))
+    nit = mprov._solo_digitos(request.args.get("nit", ""))
+    respuesta = {"ok": True}
+    if cedula:
+        respuesta["tercero"] = _nombre_conocido_de_tercero(cedula)
+    if placa:
+        respuesta["vehiculo"] = memoria["vehiculos"].get(placa, {})
+    if nit:
+        nombre = memoria["nits"].get(nit, "")
+        if nit == mprov._solo_digitos(memoria["empresa"].get("nit")):
+            nombre = memoria["empresa"].get("nombre", "")
+        respuesta["nit_nombre"] = nombre
+    return jsonify(respuesta)
+
+
+@app.route("/manifiesto_provisional/generar", methods=["POST"])
+def manifiesto_provisional_generar():
+    if "usuario_app" not in session:
+        return jsonify({"ok": False, "mensaje": "Sesión no válida."}), 403
+    try:
+        d = request.get_json(force=True, silent=True) or {}
+        consecutivo = (d.get("consecutivo") or "").strip().upper()
+        if not consecutivo:
+            return jsonify({"ok": False, "mensaje": "Falta el consecutivo del manifiesto."})
+        d["consecutivo"] = consecutivo
+        if not "".join(c for c in str(d.get("flete") or "") if c.isdigit()).strip("0"):
+            return jsonify({"ok": False, "mensaje": f"Manifiesto {consecutivo}: falta el valor del flete."})
+        placa = re.sub(r"[^A-Za-z0-9]", "", d.get("placa") or "").upper()
+        nombre = f"Manifiesto_PROVISIONAL_{re.sub(r'[^A-Za-z0-9_-]', '', consecutivo)}" + (f"_{placa}" if placa else "") + ".pdf"
+        os.makedirs(rndc_core.CARPETA_DESCARGAS, exist_ok=True)
+        mprov.generar_pdf_provisional(d, os.path.join(rndc_core.CARPETA_DESCARGAS, nombre))
+        mprov.recordar_datos(d)
+        return jsonify({"ok": True, "archivo": nombre, "carpeta": rndc_core.CARPETA_DESCARGAS})
+    except Exception as e:
+        return jsonify({"ok": False, "mensaje": f"No se pudo generar el PDF: {e}"})
+
+
 @app.route("/estado_actualizacion", methods=["GET"])
 def estado_actualizacion():
     try:
