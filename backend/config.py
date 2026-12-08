@@ -5,11 +5,11 @@ menores del servidor. Edita aquí, no en servidor_web.py.
 """
 import rndc_core
 
-RUTAS_SIN_ACTIVIDAD = {"estado", "static"}
+RUTAS_SIN_ACTIVIDAD = {"estado", "static", "hay_actualizacion"}
 
 URL_HOJA_USUARIOS = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSotDHXpy-hRY4T84tvx9czqG8LSQR_3kqS4lIJ6aHiH4MTFgxTUR3jfU5ronsEKYDm8hIcgAzPuKP0/pub?gid=0&single=true&output=csv"
 
-VERSION_APP = "4.24"
+VERSION_APP = "4.25"
 
 URL_HOJA_VERSION = ""
 

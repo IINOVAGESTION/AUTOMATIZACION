@@ -20,10 +20,13 @@ import io
 import json
 import shutil
 import zipfile
+import re
+import time
 import tempfile
 import requests
 
 URL_REPO = "https://api.github.com/repos/IINOVAGESTION/AUTOMATIZACION/zipball/main"
+URL_CONFIG_REMOTO = "https://api.github.com/repos/IINOVAGESTION/AUTOMATIZACION/contents/backend/config.py?ref=main"
 URL_INFO_COMMIT = "https://api.github.com/repos/IINOVAGESTION/AUTOMATIZACION/commits/main"
 
 def _log_por_defecto(mensaje):
@@ -221,3 +224,70 @@ def leer_version_actual():
         except Exception:
             pass
     return {}
+
+
+# ---------------------------------------------------------------------
+# Aviso de "hay una versión nueva". Se mira cuál es el número de versión
+# que tiene GitHub (en backend/config.py) y se compara con el de esta
+# computadora. Se guarda el resultado 15 minutos para no consultar de más.
+# ---------------------------------------------------------------------
+_cache_version_remota = {"revisado_en": 0.0, "version": None}
+_version_aplicada_pendiente_de_reinicio = {"version": None}
+
+
+def _tupla_version(texto):
+    partes = []
+    for p in (texto or "").strip().split("."):
+        try:
+            partes.append(int(p))
+        except ValueError:
+            partes.append(0)
+    return tuple(partes) or (0,)
+
+
+def version_remota_en_github(forzar=False):
+    """Devuelve el número de versión más reciente publicado en GitHub
+    (ej. "4.25") o None si no se pudo saber (sin internet, límite de
+    consultas, etc.). Nunca lanza errores: el aviso no es crítico."""
+    ahora = time.time()
+    if not forzar and (ahora - _cache_version_remota["revisado_en"]) < 900:
+        return _cache_version_remota["version"]
+    version = None
+    try:
+        encabezados = {"Accept": "application/vnd.github.raw+json"}
+        token = leer_token()
+        if token:
+            encabezados["Authorization"] = f"token {token}"
+        resp = requests.get(URL_CONFIG_REMOTO, headers=encabezados, timeout=8)
+        if resp.status_code == 200:
+            m = re.search(r'VERSION_APP\s*=\s*["\']([0-9][0-9.]*)["\']', resp.text)
+            if m:
+                version = m.group(1)
+    except Exception:
+        version = None
+    _cache_version_remota["revisado_en"] = ahora
+    # Si esta vez falló pero antes sí se supo, se conserva lo anterior.
+    if version is not None or forzar:
+        _cache_version_remota["version"] = version
+    return _cache_version_remota["version"]
+
+
+def estado_aviso_actualizacion(version_en_uso):
+    """Qué debe mostrar el aviso: nada, "hay una nueva", o "ya se
+    descargó, falta cerrar y abrir la app"."""
+    pendiente = _version_aplicada_pendiente_de_reinicio["version"]
+    if pendiente and _tupla_version(pendiente) > _tupla_version(version_en_uso):
+        return {"estado": "reiniciar", "version_nueva": pendiente, "version_actual": version_en_uso}
+    remota = version_remota_en_github()
+    if remota and _tupla_version(remota) > _tupla_version(version_en_uso):
+        return {"estado": "hay_nueva", "version_nueva": remota, "version_actual": version_en_uso}
+    return {"estado": "al_dia", "version_nueva": remota or "", "version_actual": version_en_uso}
+
+
+def marcar_actualizacion_aplicada():
+    """Se llama cuando el botón Actualizar terminó bien: el código nuevo
+    ya está en disco pero la app sigue corriendo el viejo hasta que se
+    cierre y se abra de nuevo."""
+    remota = version_remota_en_github(forzar=True)
+    if remota:
+        _version_aplicada_pendiente_de_reinicio["version"] = remota

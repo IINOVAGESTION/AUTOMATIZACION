@@ -126,6 +126,13 @@
   </nav>
 </header>
 
+<div id="bs-aviso-actualizacion" hidden role="status" style="box-sizing:border-box; background:rgba(255,106,0,0.14); border-bottom:1.5px solid #ff6a00; padding:0.5rem 2rem; display:none; align-items:center; gap:12px; flex-wrap:wrap; font-family:'Inter','Segoe UI',Roboto,Arial,sans-serif;">
+  <span style="font-size:1.2rem;" aria-hidden="true">🔔</span>
+  <span id="bs-aviso-texto" style="flex:1; min-width:220px; font-size:0.9rem; color:#ff8534;"></span>
+  <button type="button" id="bs-aviso-boton" style="margin:0; width:auto; box-sizing:border-box; min-height:40px; background:#ff6a00; color:#1c1b19; border:0; border-radius:7px; font:inherit; font-size:0.85rem; font-weight:700; padding:0 1.1rem; cursor:pointer;">🔄 Actualizar ahora</button>
+  <button type="button" id="bs-aviso-cerrar" aria-label="Ocultar aviso" style="margin:0; width:auto; box-shadow:none; box-sizing:border-box; min-height:40px; padding:0 0.6rem; background:transparent; color:#918c80; border:0; font-size:1.1rem; cursor:pointer;">✕</button>
+</div>
+
 <script>
 (function () {
     // Menús desplegables de la barra: se abren con clic o con la flecha
@@ -172,5 +179,76 @@
     document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { cerrarTodos(); }
     });
+})();
+(function () {
+    // Aviso de "hay una versión nueva": se consulta en segundo plano al
+    // abrir cada pantalla (y cada 30 min). Si el usuario lo oculta con la
+    // ✕, no vuelve a salir hasta que aparezca una versión todavía más nueva
+    // o se abra la app de nuevo.
+    var caja = document.getElementById('bs-aviso-actualizacion');
+    if (!caja) { return; }
+    var texto = document.getElementById('bs-aviso-texto');
+    var boton = document.getElementById('bs-aviso-boton');
+    var cerrarBtn = document.getElementById('bs-aviso-cerrar');
+    var ocultaPara = null;
+    try { ocultaPara = sessionStorage.getItem('bs_aviso_oculto'); } catch (e) {}
+
+    function mostrar(visible) { caja.hidden = !visible; caja.style.display = visible ? 'flex' : 'none'; }
+
+    function pintar(d) {
+        if (!d || d.estado === 'al_dia') { mostrar(false); return; }
+        if (ocultaPara === d.version_nueva + d.estado) { mostrar(false); return; }
+        if (d.estado === 'reiniciar') {
+            texto.textContent = 'La actualización a la v' + d.version_nueva + ' ya se descargó. Cierra la app (la X de la ventana) y ábrela de nuevo para que quede activa.';
+            boton.style.display = 'none';
+        } else {
+            texto.textContent = 'Hay una versión nueva disponible (v' + d.version_nueva + '). La tuya es v' + d.version_actual + '.';
+            boton.style.display = '';
+            boton.disabled = false;
+            boton.textContent = '🔄 Actualizar ahora';
+        }
+        caja.dataset.clave = d.version_nueva + d.estado;
+        mostrar(true);
+    }
+
+    function revisar() {
+        fetch('{{ url_for("hay_actualizacion") }}', { cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(pintar)
+            .catch(function () {});
+    }
+
+    boton.addEventListener('click', function () {
+        if (!window.confirm('¿Descargar la nueva versión ahora? Después tendrás que cerrar la app y abrirla de nuevo.')) { return; }
+        boton.disabled = true;
+        boton.textContent = 'Descargando...';
+        fetch('{{ url_for("actualizar_codigo") }}', { method: 'POST' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.ok) {
+                    revisar();
+                    texto.textContent = 'Listo: la nueva versión ya se descargó. Cierra la app (la X de la ventana) y ábrela de nuevo para que quede activa.';
+                    boton.style.display = 'none';
+                } else {
+                    texto.textContent = 'No se pudo actualizar: ' + d.mensaje;
+                    boton.disabled = false;
+                    boton.textContent = '🔄 Reintentar';
+                }
+            })
+            .catch(function () {
+                texto.textContent = 'No se pudo actualizar (sin conexión o la sesión expiró). Intenta de nuevo.';
+                boton.disabled = false;
+                boton.textContent = '🔄 Reintentar';
+            });
+    });
+
+    cerrarBtn.addEventListener('click', function () {
+        ocultaPara = caja.dataset.clave || null;
+        try { sessionStorage.setItem('bs_aviso_oculto', ocultaPara); } catch (e) {}
+        mostrar(false);
+    });
+
+    revisar();
+    setInterval(revisar, 30 * 60 * 1000);
 })();
 </script>

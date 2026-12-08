@@ -1476,6 +1476,17 @@ def estado_actualizacion():
         return jsonify({"token_configurado": False, "version": {}, "error": str(e)})
 
 
+@app.route("/hay_actualizacion", methods=["GET"])
+def hay_actualizacion():
+    """Lo consulta la franja de aviso de la barra superior (en segundo
+    plano, para no demorar la pantalla). Nunca da error: si no se puede
+    saber, responde 'al día' y no se muestra nada."""
+    try:
+        return jsonify(actualizador.estado_aviso_actualizacion(VERSION_APP))
+    except Exception:
+        return jsonify({"estado": "al_dia", "version_nueva": "", "version_actual": VERSION_APP})
+
+
 @app.route("/guardar_token_actualizacion", methods=["POST"])
 def guardar_token_actualizacion():
     if "usuario_app" not in session:
@@ -1496,6 +1507,8 @@ def actualizar_codigo():
         return jsonify({"ok": False, "mensaje": "Sesión no válida."}), 403
     try:
         ok, mensaje = actualizador.actualizar_desde_github()
+        if ok:
+            actualizador.marcar_actualizacion_aplicada()
         return jsonify({"ok": ok, "mensaje": mensaje})
     except Exception as e:
         import traceback
