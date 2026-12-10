@@ -158,6 +158,106 @@ candado = threading.Lock()
 # si algo falla no haya que volver a escribir todo desde cero.
 ultimo_formulario = {}
 
+# ---------------------------------------------------------------------
+# Borrador en disco del RÉCORD: si la app se cierra, se cae o el RNDC falla
+# a mitad de camino, los viajes escritos NO se pierden. Se guarda cada vez
+# que se envía el Récord y cada vez que termina un viaje de la cola, con una
+# marca por viaje: "ok" (ya salió bien: no se repite), "error" (falló, con el
+# motivo) o "pendiente" (no alcanzó a hacerse). Al abrir la app de nuevo, si
+# había un Récord sin terminar, el formulario sale con esos viajes puestos.
+# La contraseña del RNDC NUNCA se guarda.
+# ---------------------------------------------------------------------
+ARCHIVO_BORRADOR = os.path.join(os.path.dirname(rndc_core.ARCHIVO_SEDES), "borrador_record.json")
+
+
+def _hay_record_en_curso():
+    try:
+        return any((t.get("v") or {}).get("TipoViaje") == "Cola" and t.get("estado") != "terminado"
+                   for t in list(trabajos))
+    except Exception:
+        return False
+
+
+def guardar_borrador():
+    """Guarda en disco el formulario recordado, solo si es un Récord."""
+    try:
+        if ultimo_formulario.get("TipoViaje") != "Cola":
+            # Se hizo otro tipo de viaje: el borrador del Récord solo se borra si
+            # ya no tenía nada pendiente (si había viajes sin terminar, se conserva).
+            if os.path.exists(ARCHIVO_BORRADOR):
+                try:
+                    with open(ARCHIVO_BORRADOR, "r", encoding="utf-8") as f:
+                        viejo = json.load(f)
+                    filas = json.loads((viejo.get("formulario") or {}).get("ColaJSON") or "[]")
+                    pendiente = viejo.get("en_curso") or any(fila.get("estado") for fila in filas)
+                except Exception:
+                    pendiente = False
+                if not pendiente:
+                    os.remove(ARCHIVO_BORRADOR)
+            return
+        datos = {k: v for k, v in ultimo_formulario.items()
+                 if "password" not in k.lower() and not k.startswith("_")}
+        tmp = ARCHIVO_BORRADOR + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"en_curso": _hay_record_en_curso(), "formulario": datos}, f, ensure_ascii=False)
+        os.replace(tmp, ARCHIVO_BORRADOR)
+    except Exception:
+        pass   # el borrador es una red de seguridad: nunca debe tumbar un viaje
+
+
+def cargar_borrador():
+    """Al abrir la app: recupera el Récord que quedó sin terminar."""
+    try:
+        with open(ARCHIVO_BORRADOR, "r", encoding="utf-8") as f:
+            guardado = json.load(f)
+        datos = guardado.get("formulario") or {}
+        filas = json.loads(datos.get("ColaJSON") or "[]")
+    except Exception:
+        return
+    sin_terminar = guardado.get("en_curso") or any(fila.get("estado") for fila in filas)
+    if datos.get("TipoViaje") == "Cola" and filas and sin_terminar:
+        ultimo_formulario.update(datos)
+        ultimo_formulario["_record_recuperado"] = True
+
+
+def aplicar_marcas_cola(cola_json, marcas):
+    """marcas: lista de (consecutivo, estado, mensaje). Devuelve el JSON de
+    filas con la marca puesta a cada viaje. Si ya quedaron TODOS bien, se
+    quitan las marcas (el formulario vuelve a comportarse como siempre)."""
+    try:
+        filas = json.loads(cola_json or "[]")
+    except Exception:
+        return cola_json
+    por_consecutivo = {(c or "").strip(): (estado, mensaje) for c, estado, mensaje in marcas}
+    for fila in filas:
+        c = (fila.get("consecutivo") or "").strip()
+        if c in por_consecutivo:
+            fila["estado"], fila["mensaje"] = por_consecutivo[c]
+    if filas and all(fila.get("estado") == "ok" for fila in filas):
+        for fila in filas:
+            fila.pop("estado", None)
+            fila.pop("mensaje", None)
+    return json.dumps(filas)
+
+
+def _marcar_viajes_cola(trabajo, marcas):
+    """Pone las marcas en el formulario recordado y en el trabajo (para que
+    'Corregir' desde la fila de viajes también las traiga) y guarda en disco."""
+    try:
+        if ultimo_formulario.get("TipoViaje") == "Cola" and ultimo_formulario.get("ColaJSON"):
+            ultimo_formulario["ColaJSON"] = aplicar_marcas_cola(ultimo_formulario["ColaJSON"], marcas)
+        if trabajo["v"].get("ColaJSON"):
+            trabajo["v"]["ColaJSON"] = aplicar_marcas_cola(trabajo["v"]["ColaJSON"], marcas)
+        guardar_borrador()
+    except Exception:
+        pass
+
+
+def _marca_de_resultado(resultado_item):
+    if resultado_item.get("ok"):
+        return "ok", "Listo. Manifiesto radicado " + str(resultado_item.get("radicado_manifiesto") or "")
+    return "error", str(resultado_item.get("error") or "No se pudo hacer este viaje.")[:300]
+
 
 def titulo_para_fila(v):
     """Texto que se muestra en la fila de viajes: el cliente con la placa
@@ -339,8 +439,14 @@ def trabajador_de_fondo():
             try:
                 if trabajo["v"].get("TipoViaje") == "Cola" and trabajo["v"].get("UsarAPI"):
                     log_trabajo("    (Récord: usando el Web Service en vez del navegador)")
+
+                    def _al_terminar_viaje(v_item, r_item, _t=trabajo):
+                        estado, mensaje = _marca_de_resultado(r_item)
+                        _marcar_viajes_cola(_t, [(v_item.get("Consecutivo"), estado, mensaje)])
+
                     resultado = rndc_core.ejecutar_cola_api(
-                        trabajo["v"]["_viajes_cola"], trabajo["usuario"], trabajo["password"], log_trabajo
+                        trabajo["v"]["_viajes_cola"], trabajo["usuario"], trabajo["password"], log_trabajo,
+                        al_terminar_viaje=_al_terminar_viaje,
                     )
                 elif trabajo["v"].get("TipoViaje") == "Cola":
                     resultado = rndc_core.ejecutar_cola(
@@ -366,6 +472,25 @@ def trabajador_de_fondo():
                 resultado = {"ok": False}
 
             with candado:
+                # Récord: se dejan marcados todos los viajes (✅ hecho / ❌ falló /
+                # ⏸ sin hacer) para que no se pierda nada y se pueda reintentar o corregir.
+                if trabajo["v"].get("TipoViaje") == "Cola":
+                    _lista = trabajo["v"].get("_viajes_cola") or []
+                    _res = resultado.get("resultados") or []
+                    _marcas = []
+                    _marcas_nuevas = []   # las que todavía no se marcaron viaje por viaje
+                    for _i, _vi in enumerate(_lista):
+                        if _i < len(_res):
+                            _e, _m = _marca_de_resultado(_res[_i])
+                            if not trabajo["v"].get("UsarAPI"):   # por Web Service ya se marcó cada uno al terminar
+                                _marcas_nuevas.append((_vi.get("Consecutivo"), _e, _m))
+                        else:
+                            _e, _m = "pendiente", "No alcanzó a hacerse (el proceso se detuvo antes)."
+                            _marcas_nuevas.append((_vi.get("Consecutivo"), _e, _m))
+                        _marcas.append((_vi.get("Consecutivo"), _e, _m))
+                    trabajo["resultados_cola"] = _marcas
+                    if _marcas_nuevas:
+                        _marcar_viajes_cola(trabajo, _marcas_nuevas)
                 trabajo["fin"] = time.time()
                 trabajo["resumen"] = resultado.get("resumen") or []
                 trabajo["motivo"] = motivo_del_error(resultado)
@@ -439,6 +564,7 @@ def trabajador_de_fondo():
                     elif (ultimo_formulario.get("Consecutivo") or "").strip() == (trabajo["v"].get("Consecutivo") or "").strip():
                         ultimo_formulario["Consecutivo"] = ""
 
+            guardar_borrador()
             duracion = time.time() - trabajo["inicio"]
 
             if trabajo["v"].get("TipoViaje") == "Cola":
@@ -477,6 +603,7 @@ def trabajador_de_fondo():
                 trabajo["ok"] = False
 
 
+cargar_borrador()   # recupera el Récord que quedó sin terminar la vez anterior
 threading.Thread(target=trabajador_de_fondo, daemon=True).start()
 
 
@@ -520,6 +647,29 @@ def login():
 def logout():
     session.clear()
     return redirect(url_for("login"))
+
+
+@app.route("/descartar_record_guardado", methods=["POST"])
+def descartar_record_guardado():
+    """Botón 'Empezar de cero' del aviso del Récord: olvida las marcas
+    (hecho/falló/sin hacer) y borra el borrador guardado en disco."""
+    if "usuario_app" not in session:
+        return jsonify({"ok": False}), 403
+    try:
+        filas = json.loads(ultimo_formulario.get("ColaJSON") or "[]")
+        for fila in filas:
+            fila.pop("estado", None)
+            fila.pop("mensaje", None)
+        ultimo_formulario["ColaJSON"] = json.dumps(filas)
+    except Exception:
+        pass
+    ultimo_formulario.pop("_record_recuperado", None)
+    try:
+        if os.path.exists(ARCHIVO_BORRADOR):
+            os.remove(ARCHIVO_BORRADOR)
+    except Exception:
+        pass
+    return jsonify({"ok": True})
 
 
 @app.route("/", methods=["GET"])
@@ -839,6 +989,8 @@ def ejecutar():
     # Origen/Destino/Producto/Peso/Flete/Anticipo/Observaciones.
     lista_viajes_cola = []
     for item in cola_viajes:
+        if item.get("estado") == "ok":
+            continue   # ya salió bien en un intento anterior: no se repite
         v_item = dict(v)
         fecha_item = convertir_fecha_html_a_rndc(item.get("fecha"))
         v_item.update({
@@ -915,8 +1067,15 @@ def ejecutar():
         return "Falta el valor del flete: es obligatorio. No se envió nada.", 400
 
     if es_cola:
+        if not lista_viajes_cola:
+            return ("Todos los viajes de este Récord ya salieron bien (✅). No se envió nada. "
+                    "Si quieres repetir alguno, cámbiale algún dato o quítalo y vuelve a escribirlo."), 400
         v["_viajes_cola"] = lista_viajes_cola
+        v["ColaJSON"] = f.get("ColaJSON", "[]")   # con las marcas, para 'Corregir' desde la fila de viajes
+        ya_hechos = len(cola_viajes) - len(lista_viajes_cola)
         descripcion = f"Cola de {len(lista_viajes_cola)} viaje(s)"
+        if ya_hechos:
+            descripcion += f" (se omiten {ya_hechos} que ya salieron bien)"
     else:
         descripcion = f"Consecutivo {v.get('Consecutivo') or '?'} ({v.get('Origen', '?')} → {v.get('Destino', '?')})"
         if v.get("SoloManifiesto"):
@@ -926,7 +1085,11 @@ def ejecutar():
     # nuevo vuelve a crear remesa + manifiesto salvo que se marque a propósito.
     ultimo_formulario.pop("SoloManifiesto", None)
     ultimo_formulario.pop("Remesas_Existentes", None)
+    ultimo_formulario.pop("_record_recuperado", None)
+    if es_cola:
+        ultimo_formulario["ColaJSON"] = f.get("ColaJSON", "[]")
     id_trabajo, posicion = agregar_trabajo(v, usuario_rndc, password_rndc, descripcion)
+    guardar_borrador()
     mensaje_inicial = (
         f"Agregado a la fila (posición {posicion})." if posicion > 1
         else "Arrancando ahora mismo..."
@@ -959,9 +1122,18 @@ def reintentar_trabajo(id_trabajo):
     # a texto para que la página la vuelva a leer igual que la primera vez.
     if nueva_v.get("Paradas"):
         nueva_v["ParadasJSON"] = json.dumps(nueva_v["Paradas"])
-    if nueva_v.get("_viajes_cola"):
-        nueva_v["ColaJSON"] = json.dumps(nueva_v["_viajes_cola"])
+    if nueva_v.get("_viajes_cola") and not nueva_v.get("ColaJSON"):
+        # Trabajos viejos: reconstruir las filas del Récord a partir de los datos del viaje.
+        nueva_v["ColaJSON"] = json.dumps([{
+            "consecutivo": i.get("Consecutivo", ""), "fecha": "", "origen": i.get("Origen", ""),
+            "destino": i.get("Destino", ""), "producto": i.get("Producto", ""), "peso": i.get("Peso", ""),
+            "flete": i.get("Flete", ""), "anticipo": i.get("Anticipo", ""),
+            "tipoid_rem": i.get("TipoID_Remitente_Cliente", ""), "nit_rem": i.get("NIT_Remitente_Cliente", ""),
+            "tipoid_des": i.get("TipoID_Destinatario_Cliente", ""), "nit_des": i.get("NIT_Destinatario_Cliente", ""),
+            "observaciones": i.get("Observaciones", ""),
+        } for i in nueva_v["_viajes_cola"]])
     ultimo_formulario = nueva_v
+    guardar_borrador()
     return redirect(url_for("formulario"))
 
 

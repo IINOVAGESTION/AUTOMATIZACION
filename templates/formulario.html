@@ -149,6 +149,14 @@
   .accion-check { display: flex; align-items: center; gap: 0.6rem; margin: 0; cursor: pointer; font-size: 0.9rem; font-weight: 500; color: #ddd8cd; }
   .accion-check input { width: 1.2rem; height: 1.2rem; accent-color: #ff6a00; cursor: pointer; margin: 0; }
   .accion-check small { display: inline; color: #918c80; font-weight: 400; margin: 0; font-size: 0.82rem; }
+  .estado-viaje { display: none; margin-left: 0.7rem; font-size: 0.8rem; padding: 0.15rem 0.6rem; border-radius: 999px; font-weight: 600; }
+  .estado-viaje.ok { display: inline-block; background: rgba(63,185,80,0.15); color: #3fb950; border: 1px solid #3fb950; }
+  .estado-viaje.error { display: inline-block; background: rgba(248,81,73,0.15); color: #f85149; border: 1px solid #f85149; }
+  .estado-viaje.pendiente { display: inline-block; background: rgba(255,106,0,0.15); color: #ff8534; border: 1px solid #ff6a00; }
+  .parada.viaje-hecho { opacity: 0.6; }
+  .motivo-viaje { display: none; font-size: 0.8rem; color: #f0a79f; margin: 0 0 0.5rem; white-space: pre-line; }
+  #aviso_record { display: none; background: rgba(255,106,0,0.12); border: 1px solid #ff6a00; border-radius: 10px; padding: 0.7rem 1rem; margin-bottom: 0.8rem; font-size: 0.85rem; color: #ffb27a; line-height: 1.45; }
+  #aviso_record button { margin-left: 0.6rem; }
   .boton-provisional { margin: 0 0 0 auto; padding: 0.7rem 1.2rem; font-size: 0.9rem; }
   .boton-provisional + .boton-ejecutar { margin-left: 0; }
   .boton-ejecutar { margin: 0 0 0 auto; padding: 0.8rem 2.2rem; font-size: 1rem; font-weight: 700; }
@@ -551,6 +559,8 @@
     <div id="cola" class="oculto panel panel-ancho">
       <h2>Viajes de la lista (Récord)</h2>
       <small>El Cliente y los datos de "Vehículo y personas" (placa, titular, conductor) se usan para TODOS los viajes de esta lista. Agrega uno por bloque: se van a ejecutar UNO DETRÁS DE OTRO, automáticamente, reutilizando el mismo navegador. Si alguno falla, el programa sigue con el siguiente (no se detiene toda la lista).</small>
+      <div id="aviso_record" data-recuperado="{{ '1' if v.get('_record_recuperado') else '0' }}"><span></span>
+        <button type="button" class="secundario" onclick="descartarRecordGuardado()">Empezar de cero</button></div>
       <div id="lista_cola" style="margin-top:0.75rem;"></div>
       <div class="tarjeta-agregar-parada" style="min-height:56px;" onclick="agregarViajeCola()">+ Agregar viaje</div>
     </div>
@@ -1395,15 +1405,64 @@ function renumerarViajesCola() {
         if (etiqueta) etiqueta.textContent = 'Viaje ' + (i + 1);
     });
 }
+var ETIQUETAS_ESTADO = { ok: '✅ Hecho', error: '❌ Falló', pendiente: '⏸ Sin hacer' };
+function ponerEstadoViajeCola(div, estado, mensaje) {
+    div.dataset.estado = estado || '';
+    div.dataset.mensaje = mensaje || '';
+    var tag = div.querySelector('.estado-viaje');
+    tag.className = 'estado-viaje' + (estado ? ' ' + estado : '');
+    tag.textContent = estado ? ETIQUETAS_ESTADO[estado] : '';
+    div.classList.toggle('viaje-hecho', estado === 'ok');
+    var motivo = div.querySelector('.motivo-viaje');
+    motivo.textContent = (estado === 'error' || estado === 'pendiente') ? mensaje : '';
+    motivo.style.display = (estado === 'error' || estado === 'pendiente') && mensaje ? 'block' : 'none';
+    div.querySelector('.boton-repetir-viaje').style.display = estado === 'ok' ? '' : 'none';
+}
+function repetirViajeCola(div) {
+    ponerEstadoViajeCola(div, '', '');
+    actualizarAvisoRecord();
+}
+function actualizarAvisoRecord() {
+    var filas = document.querySelectorAll('#lista_cola .parada');
+    var hechos = 0, porHacer = 0;
+    filas.forEach(function (d) {
+        if (d.dataset.estado === 'ok') hechos++;
+        else if (d.dataset.estado === 'error' || d.dataset.estado === 'pendiente') porHacer++;
+    });
+    var aviso = document.getElementById('aviso_record');
+    if (!aviso) return;
+    var recuperado = aviso.dataset.recuperado === '1';
+    if (!hechos && !porHacer && !recuperado) { aviso.style.display = 'none'; return; }
+    var texto = '';
+    if (recuperado) texto += '♻️ Se recuperaron los viajes del Récord que había en pantalla la última vez. ';
+    if (hechos || porHacer) {
+        texto += 'Hay viajes que no se completaron: ' + hechos + ' ya salieron bien (✅, no se repiten) y ' + porHacer +
+                 ' quedaron por hacer. Corrige lo que haga falta y vuelve a pulsar "Ejecutar viaje": solo se harán los que faltan.';
+    }
+    aviso.firstElementChild.textContent = texto;
+    aviso.style.display = 'block';
+}
+function descartarRecordGuardado() {
+    if (!confirm('¿Empezar de cero? Se quitan las marcas de hecho/falló, pero los datos de los viajes se quedan escritos.')) return;
+    fetch("{{ url_for('descartar_record_guardado') }}", { method: 'POST' }).catch(function () {});
+    document.querySelectorAll('#lista_cola .parada').forEach(function (d) { ponerEstadoViajeCola(d, '', ''); });
+    var aviso = document.getElementById('aviso_record');
+    aviso.dataset.recuperado = '0';
+    actualizarAvisoRecord();
+}
 function agregarViajeCola(datos) {
     datos = datos || {};
     var div = document.createElement('div');
     div.className = 'parada';
     div.innerHTML = `
       <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.5rem;">
-        <span class="etiqueta-viaje">Viaje</span>
-        <button type="button" class="secundario" onclick="this.closest('.parada').remove(); renumerarViajesCola();">Quitar</button>
+        <span><span class="etiqueta-viaje">Viaje</span><span class="estado-viaje"></span></span>
+        <span>
+          <button type="button" class="secundario boton-repetir-viaje" style="display:none" onclick="repetirViajeCola(this.closest('.parada'))">Volver a hacer</button>
+          <button type="button" class="secundario" onclick="this.closest('.parada').remove(); renumerarViajesCola(); actualizarAvisoRecord();">Quitar</button>
+        </span>
       </div>
+      <p class="motivo-viaje"></p>
       <div class="grid-4">
         <div><label style="margin-top:0;">Consecutivo</label><input type="text" class="q_consecutivo campo-clave"></div>
         <div><label style="margin-top:0;">Fecha (opcional)</label><input type="date" class="q_fecha"></div>
@@ -1467,6 +1526,12 @@ function agregarViajeCola(datos) {
     for (const campo of campos) {
         if (datos[campo] !== undefined) div.querySelector('.q_' + campo).value = datos[campo];
     }
+    // Marca del último intento (✅ hecho / ❌ falló / ⏸ sin hacer). Si se cambia cualquier dato
+    // de este viaje, la marca se quita y vuelve a contar como un viaje por hacer.
+    if (datos.estado) { ponerEstadoViajeCola(div, datos.estado, datos.mensaje || ''); }
+    div.addEventListener('input', function () {
+        if (div.dataset.estado) { ponerEstadoViajeCola(div, '', ''); actualizarAvisoRecord(); }
+    });
     rellenarConsecutivosDelRango();   // si el usuario tiene rango, los vacíos toman el siguiente
 }
 function agregarParada(datos) {
@@ -1619,6 +1684,7 @@ function construirTramosDesdeUI() {
         try {
             var cola = JSON.parse(colaGuardada);
             cola.forEach(function(vj) { agregarViajeCola(vj); });
+            actualizarAvisoRecord();
         } catch (e) { agregarViajeCola(); agregarViajeCola(); }
     }
 })();
@@ -1669,7 +1735,9 @@ function prepararCamposOcultos() {
             nit_rem: q.querySelector('.q_nit_rem').value,
             tipoid_des: q.querySelector('.q_tipoid_des').value,
             nit_des: q.querySelector('.q_nit_des').value,
-            observaciones: q.querySelector('.q_observaciones').value
+            observaciones: q.querySelector('.q_observaciones').value,
+            estado: q.dataset.estado || '',
+            mensaje: q.dataset.mensaje || ''
         });
     });
     document.getElementById('ColaJSON').value = JSON.stringify(cola);

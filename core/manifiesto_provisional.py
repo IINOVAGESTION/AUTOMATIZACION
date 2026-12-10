@@ -62,6 +62,12 @@ def leer_memoria():
     m.setdefault("terceros", {})
     m.setdefault("vehiculos", {})
     m.setdefault("nits", {})
+    # Limpieza: la v4.26 llevó por error unos datos de PRUEBA dentro de este archivo
+    # (un conductor y una placa de ejemplo); se quitan si siguen ahí tal cual.
+    if (m["terceros"].get("1091661364") or {}).get("nombre") == "ELIECER QUINTERO ACOSTA":
+        m["terceros"].pop("1091661364", None)
+    if (m["vehiculos"].get("XWB624") or {}).get("marca") == "CHEVROLET":
+        m["vehiculos"].pop("XWB624", None)
     return m
 
 

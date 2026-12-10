@@ -2034,7 +2034,7 @@ def anular_cumplido_remesa_api(usuario, password, nit_empresa, consecutivo_remes
         f"{procesoid}.")
 
 
-def ejecutar_cola_api(lista_de_viajes, usuario, password, log):
+def ejecutar_cola_api(lista_de_viajes, usuario, password, log, al_terminar_viaje=None):
     """Récord por Web Service: hace los viajes de la cola uno detrás de
     otro con ejecutar_viaje_api (sin abrir Chrome para crear nada). Si uno
     falla lo anota y sigue con el siguiente; si el RNDC no responde, se
@@ -2053,6 +2053,13 @@ def ejecutar_cola_api(lista_de_viajes, usuario, password, log):
             log(f"❌ Error inesperado en el viaje {i}/{total} ({consecutivo}): {e}")
             resultado = {"ok": False, "error": repr(e), "resumen": [], "archivos": []}
         resultados.append({"consecutivo": consecutivo, **resultado})
+        if al_terminar_viaje:
+            # Aviso viaje por viaje (la app lo usa para ir guardando en disco
+            # cuáles ya salieron bien y cuáles fallaron, por si la app se cierra).
+            try:
+                al_terminar_viaje(v, resultados[-1])
+            except Exception:
+                pass
         error = str(resultado.get("error") or "")
         if not resultado.get("ok") and error.startswith(("El RNDC no respondió", "No se pudo conectar con el RNDC")):
             log(f"\n❌ El RNDC no responde. Se detiene la cola aquí: quedaron {total - i} viaje(s) sin hacer. "

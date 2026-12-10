@@ -16,3 +16,6 @@ captura_*.png
 historial_viajes.json
 sedes_empresa.json
 conductores_empresa.json
+manifiesto_provisional_datos.json
+borrador_record.json
+borrador_record.json.tmp
