@@ -198,14 +198,7 @@ def calcular_valores(flete, retencion_fuente=1, ica_por_mil=9, con_fopat=False, 
 def generar_pdf_provisional(d, ruta_pdf):
     """d: diccionario con los datos del manifiesto (ver servidor_web.py,
     ruta /manifiesto_provisional/generar). Escribe el PDF en ruta_pdf."""
-    # reportlab se importa aquí (no al arrancar la app): si un computador no la
-    # tiene, la app abre normal y solo esta función avisa.
-    try:
-        from reportlab.pdfgen import canvas
-        from reportlab.lib.utils import simpleSplit
-    except ImportError:
-        raise RuntimeError("A este programa le falta un componente para armar el PDF provisional "
-                           "(reportlab). Avisa a soporte para actualizar la instalación.")
+    from .pdf_simple import Lienzo, partir_texto
     emp = {**EMPRESA_POR_DEFECTO, **(d.get("empresa") or {})}
     remesas = [r for r in (d.get("remesas") or [])] or [{}]
     n_rem = len(remesas)
@@ -215,7 +208,7 @@ def generar_pdf_provisional(d, ruta_pdf):
     alto_total_px = 975 + dy + 20
     escala = min(1.0, 1095.0 / alto_total_px)
 
-    c = canvas.Canvas(ruta_pdf, pagesize=(ANCHO_PAG, ALTO_PAG))
+    c = Lienzo(ruta_pdf, (ANCHO_PAG, ALTO_PAG))
     c.setTitle(f"Manifiesto PROVISIONAL {d.get('consecutivo', '')}")
     c.setAuthor(emp["nombre"])
     c.saveState()
@@ -258,7 +251,7 @@ def generar_pdf_provisional(d, ruta_pdf):
             texto(x1 + 10, y2 - 9, valor, tam_valor, max_ancho=(x2 - x1) - 16)
 
     def parrafo(x1, y1, x2, texto_largo, tam=8.5, interlineado=11.5, max_lineas=99):
-        lineas = simpleSplit(str(texto_largo or ""), "Helvetica", tam, X(x2) - X(x1))[:max_lineas]
+        lineas = partir_texto(texto_largo, "Helvetica", tam, X(x2) - X(x1))[:max_lineas]
         yy = Y(y1)
         c.setFont("Helvetica", tam)
         for ln in lineas:
@@ -278,7 +271,7 @@ def generar_pdf_provisional(d, ruta_pdf):
     c.drawString(X(60), Y(90), "PROVISIONAL")
     c.setFont("Helvetica", 6.5)
     c.setFillColorRGB(0.3, 0.3, 0.3)
-    for i, ln in enumerate(simpleSplit("Pendiente de registro en el RNDC", "Helvetica", 6.5, X(300) - X(60))):
+    for i, ln in enumerate(partir_texto("Pendiente de registro en el RNDC", "Helvetica", 6.5, X(300) - X(60))):
         c.drawString(X(60), Y(108 + 12 * i), ln)
     c.setFillGray(0)
 
