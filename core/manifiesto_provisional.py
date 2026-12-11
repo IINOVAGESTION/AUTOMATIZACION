@@ -18,8 +18,6 @@ import json
 import threading
 from datetime import datetime, timedelta
 
-from reportlab.pdfgen import canvas
-from reportlab.lib.utils import simpleSplit
 
 ANCHO_PAG, ALTO_PAG = 855.0, 612.0   # igual que el original (horizontal)
 K = 72.0 / 130.0                      # medidas tomadas del original a 130 ppp (px -> puntos)
@@ -200,6 +198,14 @@ def calcular_valores(flete, retencion_fuente=1, ica_por_mil=9, con_fopat=False, 
 def generar_pdf_provisional(d, ruta_pdf):
     """d: diccionario con los datos del manifiesto (ver servidor_web.py,
     ruta /manifiesto_provisional/generar). Escribe el PDF en ruta_pdf."""
+    # reportlab se importa aquí (no al arrancar la app): si un computador no la
+    # tiene, la app abre normal y solo esta función avisa.
+    try:
+        from reportlab.pdfgen import canvas
+        from reportlab.lib.utils import simpleSplit
+    except ImportError:
+        raise RuntimeError("A este programa le falta un componente para armar el PDF provisional "
+                           "(reportlab). Avisa a soporte para actualizar la instalación.")
     emp = {**EMPRESA_POR_DEFECTO, **(d.get("empresa") or {})}
     remesas = [r for r in (d.get("remesas") or [])] or [{}]
     n_rem = len(remesas)
